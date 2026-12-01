@@ -51,6 +51,16 @@ def test_month_cases_zone():
         book.month_cases(svi, close, "2020-12-01", "2021-01-01")
 
 
+def test_month_cases_refuses_check_period_expiry(monkeypatch):
+    svi = _svi("2020-12-28", "2020-11-02")
+    close = pd.Series(100.0, index=pd.bdate_range("2020-10-01", "2020-12-31"))
+    # control: with the real CHECK_START this fixture gives full-path cases
+    assert len(book.month_cases(svi, close, "2020-11-01", "2020-11-30")) == 2
+    # expiry 2020-12-28 now falls in the check period although d0 has >= 8 days of path before it
+    monkeypatch.setattr(data, "CHECK_START", pd.Timestamp("2020-12-15"))
+    assert book.month_cases(svi, close, "2020-11-01", "2020-11-30") == []
+
+
 def test_settle_before_holiday():
     idx = pd.bdate_range("2020-12-01", "2020-12-31").drop(pd.Timestamp("2020-12-25"))
     close = pd.Series(np.arange(len(idx), dtype=float) + 100, index=idx)
