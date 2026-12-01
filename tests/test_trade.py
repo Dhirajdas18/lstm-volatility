@@ -63,6 +63,7 @@ def test_summary_and_paired():
                                                      "2020-04-30"])))
     assert dated["worst_date"] == "2020-02-28"
     p = trade.paired(x, pd.Series([0.0, 0.0, 0.0, 0.0]))
+    assert (p["better"], p["worse"], p["same"]) == (2, 1, 1)
     assert p["mean"] == 0.5 and p["better"] == 2
 
 

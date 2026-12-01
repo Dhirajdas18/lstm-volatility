@@ -1016,6 +1016,9 @@ def report_trade(out_dir: Path) -> dict:
     last = months[-1]
     raw = fc["iv30_raw"]
     filled = raw[(raw.index >= pool0) & (raw.index <= last) & raw.isna()].index
+    gap = raw[(raw.index >= pool0) & (raw.index <= last)].isna()
+    longest = int(gap.groupby((~gap).cumsum()).sum().max())
+    assert longest <= 5, f"iv30_raw carried forward {longest} days in a row (limit 5)"
     fc = fc.assign(iv30_raw=raw.ffill())  # T2: carried forward, no other fill
     win = fc[(fc.index >= pool0) & (fc.index <= last)]
     cols = ["lstm_a", "lstm_b", "rv20", "gjr", "iv30_raw"]
@@ -1082,14 +1085,19 @@ def report_trade(out_dir: Path) -> dict:
               "median": {f: [round(float(v), 4) for v in med[f]] for f in fs},
               "net": {k: [round(float(v), 4) for v in x] for k, x in rules.items()}}
     DOCS.mkdir(parents=True, exist_ok=True)
+    old = DOCS / "trade.json"
+    if old.exists():  # T6: the choice is written once and never changed
+        was = json.loads(old.read_text(encoding="utf-8")).get("chosen")
+        assert was in (None, chosen), f"chosen changed from {was} to {chosen}; T6 forbids it"
     (DOCS / "trade.json").write_text(json.dumps({
         "n_months": len(months), "months": series["months"],
         "iv30_raw_filled": [f"{x:%Y-%m-%d}" for x in filled],
+        "iv30_raw_longest_fill": longest,
         "gate": {"n_months": len(months)},
         "rules": {k: {kk: (vv if kk in KEEP else r4(vv)) for kk, vv in v.items()}
                   for k, v in summ.items()},
-        "paired": {k: {kk: (vv if kk in ("better", "n") else r4(vv)) for kk, vv in v.items()}
-                   for k, v in paired.items()},
+        "paired": {k: {kk: (vv if kk in ("better", "worse", "same", "n") else r4(vv))
+                       for kk, vv in v.items()} for k, v in paired.items()},
         "chosen": chosen,
         "choice": {"mean_a": r4(a.mean()), "mean_b": r4(b.mean()), "diff": r4(diff),
                    "tie": bool(tie), "by": by, "qlike_a": qa, "qlike_b": qb},
@@ -1103,6 +1111,7 @@ def report_trade(out_dir: Path) -> dict:
     return {
         "book months (gate: 47)": len(months),
         "iv30_raw days carried forward": len(filled),
+        "iv30_raw longest run carried forward (limit 5)": longest,
         "months sold per rule": sold,
         "per rule (net, % of F0 per month; t = NW, 1 lag; mean_dated = dated STT)":
             "\n" + t.round(4).to_string(),

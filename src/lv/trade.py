@@ -40,8 +40,8 @@ def summary(x: pd.Series) -> dict:
 
 def paired(x: pd.Series, y: pd.Series) -> dict:
     d = pd.Series(x, dtype=float) - pd.Series(y, dtype=float)
-    t, better = nw_t(d, lags=1), int((d > 0).sum())
-    return {"mean": float(d.mean()), "t": t, "better": better, "n": len(d)}
+    return {"mean": float(d.mean()), "t": nw_t(d, lags=1), "better": int((d > 0).sum()),
+            "worse": int((d < 0).sum()), "same": int((d == 0).sum()), "n": len(d)}
 
 
 def block_boot_p(d, block: int = 3, draws: int = 10_000, seed: int = 20261201) -> float:
