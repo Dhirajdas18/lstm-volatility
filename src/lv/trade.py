@@ -32,6 +32,8 @@ def summary(x: pd.Series) -> dict:
         "t": nw_t(x, lags=1),
         "pos": float((x > 0).mean()),
         "worst": float(x.min()),
+        "worst_date": f"{x.idxmin():%Y-%m-%d}" if isinstance(x.index, pd.DatetimeIndex)
+        else str(x.idxmin()),
         "fall": float((run - run.cummax()).min()),
     }
 

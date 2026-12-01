@@ -1056,6 +1056,8 @@ def report_trade(out_dir: Path) -> dict:
     side_b = {f"buy_{f}": trade.summary(trade.apply(bk_buy["net"], sig[f], -1))
               for f in ("lstm_a", "lstm_b")}
 
+    KEEP = ("n", "traded", "worst_date")
+    KEEP_NUM = ("mean", "sd", "t", "pos", "worst", "fall", "mean_dated")
     summ = {k: {**trade.summary(v), "mean_dated": float(rules_d[k].mean())}
             for k, v in rules.items()}
     sold = {k: summ[k]["traded"] for k in summ}
@@ -1083,8 +1085,8 @@ def report_trade(out_dir: Path) -> dict:
     (DOCS / "trade.json").write_text(json.dumps({
         "n_months": len(months), "months": series["months"],
         "iv30_raw_filled": [f"{x:%Y-%m-%d}" for x in filled],
-        "gate": {"n_months": len(months), "matches_task1": True},
-        "rules": {k: {kk: (vv if kk in ("n", "traded") else r4(vv)) for kk, vv in v.items()}
+        "gate": {"n_months": len(months)},
+        "rules": {k: {kk: (vv if kk in KEEP else r4(vv)) for kk, vv in v.items()}
                   for k, v in summ.items()},
         "paired": {k: {kk: (vv if kk in ("better", "n") else r4(vv)) for kk, vv in v.items()}
                    for k, v in paired.items()},
@@ -1092,25 +1094,27 @@ def report_trade(out_dir: Path) -> dict:
         "choice": {"mean_a": r4(a.mean()), "mean_b": r4(b.mean()), "diff": r4(diff),
                    "tie": bool(tie), "by": by, "qlike_a": qa, "qlike_b": qb},
         "rehearsal": {k: (v if isinstance(v, bool) else r4(v)) for k, v in rehearsal.items()},
-        "side_b": {k: {kk: (vv if kk in ("n", "traded") else r4(vv)) for kk, vv in v.items()}
+        "side_b": {k: {kk: (vv if kk in KEEP else r4(vv)) for kk, vv in v.items()}
                    for k, v in side_b.items()},
         "series": series}), encoding="utf-8")
 
     _plot_trade(rules, ratio[chosen], med[chosen], sig[chosen], chosen, months, out_dir, plots)
-    t = pd.DataFrame(summ).T
+    t = pd.DataFrame(summ).T.astype({c: float for c in KEEP_NUM})
     return {
         "book months (gate: 47)": len(months),
         "iv30_raw days carried forward": len(filled),
         "months sold per rule": sold,
         "per rule (net, % of F0 per month; t = NW, 1 lag; mean_dated = dated STT)":
             "\n" + t.round(4).to_string(),
+        "worst month per rule": {k: v["worst_date"] for k, v in summ.items()},
         "choice": {"mean_a": round(float(a.mean()), 4), "mean_b": round(float(b.mean()), 4),
                    "diff": round(diff, 4), "tie": bool(tie), "by": by, "chosen": chosen},
         "paired": {k: {kk: round(vv, 4) for kk, vv in v.items()} for k, v in paired.items()},
         "rehearsal on the choosing period (not a verdict)": {
             k: (v if isinstance(v, bool) else round(v, 4)) for k, v in rehearsal.items()},
         "side b (buy below-median months, net)": {
-            k: {"traded": v["traded"], "mean": round(v["mean"], 4), "t": round(v["t"], 4)}
+            k: {"traded": v["traded"], "mean": round(v["mean"], 4), "t": round(v["t"], 4),
+                "worst_date": v["worst_date"]}
             for k, v in side_b.items()},
     }
 

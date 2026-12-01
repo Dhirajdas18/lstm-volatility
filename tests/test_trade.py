@@ -58,6 +58,10 @@ def test_summary_and_paired():
     assert s["n"] == 4 and s["traded"] == 3
     assert s["mean"] == 0.5 and s["worst"] == -2.0 and s["fall"] == -2.0
     assert s["pos"] == 0.5
+    assert s["worst_date"] == "1"
+    dated = trade.summary(x.set_axis(pd.to_datetime(["2020-01-31", "2020-02-28", "2020-03-31",
+                                                     "2020-04-30"])))
+    assert dated["worst_date"] == "2020-02-28"
     p = trade.paired(x, pd.Series([0.0, 0.0, 0.0, 0.0]))
     assert p["mean"] == 0.5 and p["better"] == 2
 
