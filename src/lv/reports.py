@@ -170,6 +170,25 @@ def _stops(fits: dict, max_epochs: int) -> dict:
     return out
 
 
+def _smooth(d) -> dict:
+    """How much each forecast moves day to day on the scored days, and the OLS slope of log LSTM vol
+    on log true vol (1 = moves one for one with the truth; below 1 = moves less)."""
+    import numpy as np
+
+    lg = np.log(d[["lstm", "true", "y"]])
+    sd = lg.diff().std()
+    return {**{f"sd_dlog_{c}": round(float(sd[c]), 4) for c in ("lstm", "true", "y")},
+            "slope_log_lstm_on_log_true": round(float(np.polyfit(lg["true"], lg["lstm"], 1)[0]), 4)}
+
+
+def _caps(fits: dict, max_epochs: int) -> dict:
+    """Per year and config (hidden, look-back): runs that hit `max_epochs`, and how many of those
+    had their best pass at the cap itself (still improving on the last pass)."""
+    return {str(yr): {c: {"at_cap": sum(e == max_epochs for e in r["epochs"]),
+                          "best_at_cap": sum(b == max_epochs for b in r["best_epoch"])}
+                      for c, r in f["all_runs"].items()} for yr, f in fits.items()}
+
+
 def report_lstm_sim(out_dir: Path) -> dict:
     """Gate before any real-data fit: on GJR-t returns simulated with the 2016 GJR parameters, the
     LSTM walk-forward on the last two whole years must score QLIKE <= 1.10 x the true GJR
@@ -208,9 +227,12 @@ def report_lstm_sim(out_dir: Path) -> dict:
             "median_abs_err": round(float((d["lstm"] / d["true"] - 1).abs().median()), 4),
             "gate": bool(ratio <= 1.10 and q["lstm"] < q["rv20"]),
             "median_epochs": float(np.median([e for f in fits.values() for e in f["epochs"]])),
-            "stops": _stops(fits, lstm.MAX_EPOCHS)}
+            "stops": _stops(fits, lstm.MAX_EPOCHS),
+            "smooth": _smooth(d)}
         out[f"patience {pat}"] = {
-            **{k: v for k, v in runs[str(pat)].items() if k != "stops"},
+            **{k: v for k, v in runs[str(pat)].items() if k not in ("stops", "smooth")},
+            "sd of daily log change on the scored days (lstm, true, realised y); "
+            "slope of log lstm on log true": runs[str(pat)]["smooth"],
             f"stopping, scored years (best epoch = restored weights; cap {lstm.MAX_EPOCHS})": "\n"
             + "\n".join(f"    {k}: {v}" for k, v in runs[str(pat)]["stops"].items()),
             "scoreboard (qlike: lower is better; dm_t > 0: loses to the true forecast)": "\n"
@@ -296,6 +318,7 @@ def report_lstm_a(out_dir: Path) -> dict:
 
     pct = lambda s: [round(100 * float(v), 2) for v in s]  # noqa: E731
     r4 = lambda v: None if v is None or np.isnan(v) else round(float(v), 4)  # noqa: E731
+    caps = _caps({yr: f for yr, f in fits.items() if yr > A_YEARS[0]}, lstm.MAX_EPOCHS)
     fitrows = {str(yr): {"hidden": f["config"][0], "lookback": f["config"][1],
                          "epochs": f["epochs"], "best_epoch": f["best_epoch"],
                          "seed_sd": r4(f["seed_sd"]),
@@ -309,7 +332,7 @@ def report_lstm_a(out_dir: Path) -> dict:
         "score": {c: {k: r4(v) for k, v in r.items()} for c, r in sb.iterrows()},
         "qlike_by_year": {str(yr): {c: r4(v) for c, v in r.items()}
                           for yr, r in by_year.iterrows()},
-        "fits": fitrows,
+        "fits": fitrows, "caps": caps,
     }), encoding="utf-8")
 
     labels = {"rv20": "20-day", "har": "HAR", "gjr": "GJR-GARCH", "vix": "India VIX",
@@ -340,6 +363,9 @@ def report_lstm_a(out_dir: Path) -> dict:
         f"stopping, scored years (best epoch = restored weights; cap {lstm.MAX_EPOCHS})": "\n"
         + "\n".join(f"  {k}: {v}" for k, v in _stops(
             {yr: f for yr, f in fits.items() if yr > A_YEARS[0]}, lstm.MAX_EPOCHS).items()),
+        f"runs at the {lstm.MAX_EPOCHS}-epoch cap per year and (hidden, look-back), of 5 seeds; "
+        "best_at_cap = best pass was the last": "\n" + "\n".join(
+            f"  {yr}: {v}" for yr, v in caps.items()),
         "configs chosen": {yr: f"hidden {v['hidden']}, look-back {v['lookback']}"
                            for yr, v in fitrows.items()},
         "seed spread (mean over days of the sd of the 5 seeds' vol), by year": {

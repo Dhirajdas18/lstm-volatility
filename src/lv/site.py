@@ -76,7 +76,8 @@ def lstm_a_section() -> str:
                 f"{a['dm_t_vs_iv30']:+.2f} against scaled implied).")
     beat = "beat" if sim["qlike_lstm"] < sim["qlike_rv20"] else "did not beat"
     simnote = ("Before this run, the same fitting was checked on simulated returns whose true "
-               f"volatility is known. LSTM A {'passed' if sim['gate'] else 'missed'} that check: "
+               f"volatility is known. LSTM A {'passed' if sim['gate'] else 'missed'} that check, "
+               "after one allowed change of the stopping patience: "
                f"its error was {sim['ratio']:.2f} times the true forecast’s (limit 1.10), and it "
                f"{beat} the 20-day forecast there.")
     t = lambda v: "—" if v is None else f"{v:+.2f}"  # noqa: E731
