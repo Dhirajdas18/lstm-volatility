@@ -992,3 +992,156 @@ def _plot_pricing(table, market, book, out_dir, plots) -> None:
 
 
 REPORTS["pricing"] = report_pricing
+
+
+def report_trade(out_dir: Path) -> dict:
+    """Topic 5: the filtered NIFTY option books on 2017-20 (the book months, months out = 0),
+    the A/B choice by after-cost profit of the median rule, and a rehearsal of the topic-6 tests."""
+    import json
+
+    import numpy as np
+    import pandas as pd
+
+    from lv import book, data, history, plots, trade
+
+    h = history.history()
+    svi = data.svi()
+    fc = daily_forecasts(h, svi)
+    close = data.market()["nifty"].dropna()
+    bk = book.book(book.month_cases(svi, close, START, END))
+    months = bk.index
+    assert len(months) == 47, len(months)  # Task-1 gate: same 47 months as dhs/07
+
+    pool0 = pd.Timestamp("2016-01-04")
+    last = months[-1]
+    raw = fc["iv30_raw"]
+    filled = raw[(raw.index >= pool0) & (raw.index <= last) & raw.isna()].index
+    fc = fc.assign(iv30_raw=raw.ffill())  # T2: carried forward, no other fill
+    win = fc[(fc.index >= pool0) & (fc.index <= last)]
+    cols = ["lstm_a", "lstm_b", "rv20", "gjr", "iv30_raw"]
+    assert not win[cols].isna().any().any(), win[cols].isna().sum().to_dict()
+    assert months.isin(fc.index).all()
+
+    fs = ["lstm_a", "lstm_b", "rv20", "gjr"]
+    ratio = {f: fc["iv30_raw"] / fc[f] for f in fs}  # T1
+    sig = {f: trade.median_signal(ratio[f], months, pool0) for f in fs}
+    def pool_median(f, d):
+        x = ratio[f]
+        return float(x[(x.index >= pool0) & (x.index < d)].median())
+
+    med = {f: pd.Series({d: pool_median(f, d) for d in months}) for f in fs}
+    r1 = {f: (ratio[f].reindex(months) > 1).astype(int) for f in ("lstm_a", "lstm_b")}
+
+    def rules_for(col):
+        net = bk[col]
+        out = {"every": net}
+        for f in fs:
+            out[f"med_{f}"] = trade.apply(net, sig[f], 1)
+        for f in r1:
+            out[f"simple_{f}"] = trade.apply(net, r1[f], 1)
+        rets = np.log(close[close.index < data.CHECK_START]).diff()
+        hist20 = np.sqrt((rets ** 2).rolling(20).mean() * 252).reindex(months)
+        assert hist20.notna().all()
+        out["dhs07"] = trade.apply(net, (bk["call_vol"] > hist20).astype(int), 1)
+        return out
+
+    rules = rules_for("net")
+    rules_d = rules_for("net_dated")
+    assert all(x.index.equals(months) for x in rules.values())
+    assert all(x.index.equals(months) for x in rules_d.values())
+
+    # Side (b): buy and hedge the same options in below-median months (own book, bought side).
+    bk_buy = book.book(book.month_cases(svi, close, START, END), side=1)
+    assert bk_buy.index.equals(months)
+    side_b = {f"buy_{f}": trade.summary(trade.apply(bk_buy["net"], sig[f], -1))
+              for f in ("lstm_a", "lstm_b")}
+
+    summ = {k: {**trade.summary(v), "mean_dated": float(rules_d[k].mean())}
+            for k, v in rules.items()}
+    sold = {k: summ[k]["traded"] for k in summ}
+
+    a, b = rules["med_lstm_a"], rules["med_lstm_b"]
+    q = json.loads((DOCS / "lstm_b.json").read_text())["score"]
+    qa, qb = q["lstm_a"]["qlike"], q["lstm_b"]["qlike"]
+    diff = float(a.mean() - b.mean())
+    tie = abs(diff) <= 0.01
+    if tie:
+        chosen, by = ("lstm_a" if qa < qb else "lstm_b"), "qlike"
+    else:
+        chosen, by = ("lstm_a" if diff > 0 else "lstm_b"), "profit"
+    ch = rules[f"med_{chosen}"]
+    paired = {"a_minus_b": trade.paired(a, b),
+              "chosen_minus_med_rv20": trade.paired(ch, rules["med_rv20"]),
+              "chosen_minus_every": trade.paired(ch, rules["every"])}
+    rehearsal = trade.rehearsal(ch, rules["med_rv20"])
+
+    series = {"months": [f"{x:%Y-%m-%d}" for x in months],
+              "ratio": {f: [round(float(v), 4) for v in ratio[f].reindex(months)] for f in fs},
+              "median": {f: [round(float(v), 4) for v in med[f]] for f in fs},
+              "net": {k: [round(float(v), 4) for v in x] for k, x in rules.items()}}
+    DOCS.mkdir(parents=True, exist_ok=True)
+    (DOCS / "trade.json").write_text(json.dumps({
+        "n_months": len(months), "months": series["months"],
+        "iv30_raw_filled": [f"{x:%Y-%m-%d}" for x in filled],
+        "gate": {"n_months": len(months), "matches_task1": True},
+        "rules": {k: {kk: (vv if kk in ("n", "traded") else r4(vv)) for kk, vv in v.items()}
+                  for k, v in summ.items()},
+        "paired": {k: {kk: (vv if kk in ("better", "n") else r4(vv)) for kk, vv in v.items()}
+                   for k, v in paired.items()},
+        "chosen": chosen,
+        "choice": {"mean_a": r4(a.mean()), "mean_b": r4(b.mean()), "diff": r4(diff),
+                   "tie": bool(tie), "by": by, "qlike_a": qa, "qlike_b": qb},
+        "rehearsal": {k: (v if isinstance(v, bool) else r4(v)) for k, v in rehearsal.items()},
+        "side_b": {k: {kk: (vv if kk in ("n", "traded") else r4(vv)) for kk, vv in v.items()}
+                   for k, v in side_b.items()},
+        "series": series}), encoding="utf-8")
+
+    _plot_trade(rules, ratio[chosen], med[chosen], sig[chosen], chosen, months, out_dir, plots)
+    t = pd.DataFrame(summ).T
+    return {
+        "book months (gate: 47)": len(months),
+        "iv30_raw days carried forward": len(filled),
+        "months sold per rule": sold,
+        "per rule (net, % of F0 per month; t = NW, 1 lag; mean_dated = dated STT)":
+            "\n" + t.round(4).to_string(),
+        "choice": {"mean_a": round(float(a.mean()), 4), "mean_b": round(float(b.mean()), 4),
+                   "diff": round(diff, 4), "tie": bool(tie), "by": by, "chosen": chosen},
+        "paired": {k: {kk: round(vv, 4) for kk, vv in v.items()} for k, v in paired.items()},
+        "rehearsal on the choosing period (not a verdict)": {
+            k: (v if isinstance(v, bool) else round(v, 4)) for k, v in rehearsal.items()},
+        "side b (buy below-median months, net)": {
+            k: {"traded": v["traded"], "mean": round(v["mean"], 4), "t": round(v["t"], 4)}
+            for k, v in side_b.items()},
+    }
+
+
+def _plot_trade(rules, ratio, med, sig, chosen, months, out_dir, plots) -> None:
+    import matplotlib.pyplot as plt
+
+    shown = (("every", "Sell every month", plots.MUTED),
+             ("med_rv20", "Median rule, 20-day", plots.SERIES[2]),
+             ("med_lstm_a", "Median rule, LSTM A", plots.SERIES[4]),
+             ("med_lstm_b", "Median rule, LSTM B", plots.SERIES[0]))
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    for k, lab, col in shown:
+        ax.plot(months, rules[k].cumsum(), color=col, lw=1.6, label=lab)
+    ax.axhline(0, color=plots.MUTED, lw=1)
+    ax.set_ylabel("Running sum of monthly profit after costs, % of the forward price")
+    ax.set_title("Option book profit, 2017–2020")
+    ax.legend(ncol=2, loc="upper center", bbox_to_anchor=(0.5, -0.1))
+    plots.save(fig, out_dir, "trade_cumulative")
+
+    r = ratio.reindex(months)
+    sold = sig.reindex(months) == 1
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    ax.plot(months, r, color=plots.SERIES[0], lw=1.6, label=f"Implied ÷ {LABELS[chosen]} forecast")
+    ax.plot(months, med, color=plots.TEXT, lw=1.2, ls="--", label="Its median so far")
+    ax.scatter(months[sold.values], r[sold.values], color=plots.SERIES[1], s=36, zorder=3,
+               label="Sold that month")
+    ax.set_ylabel("Implied volatility divided by the forecast")
+    ax.set_title(f"When the filter sold: {LABELS[chosen]}, month-ends 2017–2020")
+    ax.legend(ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.1))
+    plots.save(fig, out_dir, "trade_ratio")
+
+
+REPORTS["trade"] = report_trade
