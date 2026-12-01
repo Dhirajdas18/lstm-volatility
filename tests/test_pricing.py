@@ -129,3 +129,18 @@ def test_book_error_pairing():
     assert e["e_src"].tolist() == pytest.approx([0.5 + 0.5, 0.5 + 0.0])
     assert e["e_mkt"].tolist() == pytest.approx([0.5 + 0.1, 0.0 + 0.8])
     assert e["diff"].tolist() == pytest.approx([0.4, -0.3])
+
+
+def test_leg_errors_hand_computed():
+    d1, d2 = pd.Timestamp("2020-01-31"), pd.Timestamp("2020-02-28")
+    rows = [(d, k, s, g) for d, k, vals in
+            ((d1, "call", (-0.5, 0.2, 9.0)), (d1, "put", (1.0, 0.1, 9.0)),
+             (d2, "call", (0.3, -0.4, 9.0)), (d2, "put", (-2.0, 1.0, 9.0)))
+            for s, g in zip(("market", "x", "y"), vals, strict=True)]
+    gaps = pd.DataFrame(rows, columns=["date", "kind", "source", "gap_fair"])
+    # call: |0.2|-|-0.5| = -0.3, |-0.4|-|0.3| = +0.1; put: 0.1-1.0 = -0.9, 1.0-2.0 = -1.0
+    assert pricing.leg_errors(gaps, "x", "call").tolist() == pytest.approx([-0.3, 0.1])
+    assert pricing.leg_errors(gaps, "x", "put").tolist() == pytest.approx([-0.9, -1.0])
+    gaps.loc[(gaps["source"] == "x") & (gaps["date"] == d2) & (gaps["kind"] == "put"),
+             "gap_fair"] = np.nan  # a missing leg drops the month
+    assert pricing.leg_errors(gaps, "x", "put").tolist() == pytest.approx([-0.9])

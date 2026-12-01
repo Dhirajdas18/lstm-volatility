@@ -888,17 +888,17 @@ def report_pricing(out_dir: Path) -> dict:
     assert (len(months_all), len(months), n_options) == (47, 44, 88), (
         len(months_all), len(months), n_options)
     g = gaps[gaps["date"].isin(months)]
-    excluded = {}
-    for c in fc.columns:
-        bad = g[(g["source"] == c) & g["price"].isna()]["date"].unique()
-        if len(bad):
-            excluded[c] = [f"{x:%Y-%m-%d}" for x in sorted(bad)]
-    srcs = [c for c in fc.columns if c not in excluded]
+    excluded = {c: list(g[(g["source"] == c) & g["price"].isna()]["date"].unique())
+                for c in fc.columns}
+    excluded = {c: v for c, v in excluded.items() if v}
+    assert not excluded, excluded  # P5: every forecast prices every common month
+    srcs = list(fc.columns)
+    crash = [d for d in (pd.Timestamp("2020-02-28"), pd.Timestamp("2020-03-31")) if d in months]
 
     def legs(src, col, kind, fn=lambda s: s):
         return float(fn(g[(g["source"] == src) & (g["kind"] == kind)][col]).mean())
 
-    table = {}
+    table, ex_crash = {}, {}
     for s in srcs:
         e = pricing.book_errors(g, s)
         assert len(e) == len(months), (s, len(e))
@@ -911,17 +911,34 @@ def report_pricing(out_dir: Path) -> dict:
             "t_vs_mkt": float(score.nw_t(e["diff"], lags=1)),
             "months_better": int((e["diff"] < 0).sum()),
         }
+        for k in ("call", "put"):
+            d = pricing.leg_errors(g, s, k)
+            assert len(d) == len(months), (s, k, len(d))
+            table[s].update({f"diff_vs_mkt_{k}": float(d.mean()),
+                             f"t_vs_mkt_{k}": float(score.nw_t(d, lags=1)),
+                             f"months_better_{k}": int((d < 0).sum())})
+        if s in lead:
+            x = e[~e.index.isin(crash)]
+            ex_crash[s] = {"diff": float(x["diff"].mean()),
+                           "t": float(score.nw_t(x["diff"], lags=1)), "n": len(x)}
     mkt_e = pricing.book_errors(g, "gjr")["e_mkt"]
     market = {"mean_e": float(mkt_e.mean()),
               "mean_gap_fair_call": legs("market", "gap_fair", "call"),
               "mean_gap_fair_put": legs("market", "gap_fair", "put")}
+    for k in ("call", "put"):  # the market's own signed gap to fair, one value per sale month
+        m = g[(g["source"] == "market") & (g["kind"] == k)].set_index("date")["gap_fair"]
+        market[f"t_gap_fair_{k}"] = float(score.nw_t(m, lags=1))
 
     book = g.pivot_table(index="date", columns="source", values="price", aggfunc="sum")
     series = {"months": [f"{x:%Y-%m-%d}" for x in book.index],
               **{s: [round(float(v), 4) for v in book[s]] for s in ["market", "fair", *srcs]}}
     (DOCS / "pricing.json").write_text(json.dumps({
         "n_months_all": len(months_all), "n_months": len(months), "n_options": n_options,
-        "dropped": [f"{x:%Y-%m-%d}" for x in dropped], "excluded_sources": excluded, "gate": gate,
+        "dropped": [f"{x:%Y-%m-%d}" for x in dropped],
+        "ex_crash": {"dropped": [f"{x:%Y-%m-%d}" for x in crash],
+                                  **{s: {k: (v if k == "n" else r4(v)) for k, v in r.items()}
+                                     for s, r in ex_crash.items()}},
+        "gate": gate,
         "table": {s: {k: (int(v) if k == "months_better" else r4(v)) for k, v in r.items()}
                   for s, r in table.items()},
         "market": {k: r4(v) for k, v in market.items()}, "series": series}), encoding="utf-8")
@@ -932,8 +949,10 @@ def report_pricing(out_dir: Path) -> dict:
         "gate (median |iv30_raw ATM call gap to market|, % of F0; limit 0.15)": gate,
         "book months, common months, options": (len(months_all), len(months), n_options),
         "months dropped (a lead forecast missing)": [f"{x:%Y-%m-%d}" for x in dropped],
-        "sources left out (NaN on a common month)": excluded or "none",
-        "market: mean book error vs fair, mean signed gap to fair call, put (% of F0)": {
+        "without the crash months (iv30, GJR, LSTM A): diff vs market, NW t, months": {
+            "dropped": [f"{x:%Y-%m-%d}" for x in crash],
+            **{s: {k: round(v, 4) for k, v in r.items()} for s, r in ex_crash.items()}},
+        "market: mean book error, signed gap to fair per leg, NW t of each gap (% of F0)": {
             k: round(v, 4) for k, v in market.items()},
         "per source (gaps and errors in % of F0; t = NW, 1 lag, diff vs market)": "\n" + t.round(
             4).to_string(),

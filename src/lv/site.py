@@ -169,14 +169,21 @@ def pricing_section() -> str:
     tb, mk = d["table"], d["market"]
     lead = ("gjr", "iv30", "lstm_a")
     each = ", ".join(
-        f"{NAMES[c]} {tb[c]['mean_e']:.3f}% (t {tb[c]['t_vs_mkt']:+.2f}, closer than the market "
-        f"in {tb[c]['months_better']} of {d['n_months']} months)" for c in lead)
+        f"{NAMES[c]} {tb[c]['mean_e']:.3f}% (call {tb[c]['diff_vs_mkt_call']:+.3f}, t "
+        f"{tb[c]['t_vs_mkt_call']:+.2f}; put {tb[c]['diff_vs_mkt_put']:+.3f}, t "
+        f"{tb[c]['t_vs_mkt_put']:+.2f})" for c in lead)
     headline = (f"The market’s call plus put missed the fair price by {mk['mean_e']:.3f}% of the "
-                f"forward price on average; {each}.")
+                f"forward price on average. Scaled implied and VIX came closer, but on the put "
+                f"leg: the fair price is one flat volatility with no skew, so the market’s skew "
+                f"counts as a miss. Difference from the market per leg, in % of the forward price "
+                f"(forecast’s miss minus the market’s; negative is closer): {each}.")
     rows = "".join(
         f'<tr><th scope="row"><span class="text">{NAMES[c]}</span></th><td>{r["mean_e"]:.3f}</td>'
         f'<td>{r["mean_diff_vs_mkt"]:+.3f}</td><td>{r["t_vs_mkt"]:+.2f}</td>'
-        f'<td>{r["months_better"]} of {d["n_months"]}</td><td>{r["mean_gap_mkt_call"]:+.3f}</td>'
+        f'<td>{r["months_better"]} of {d["n_months"]}</td>'
+        f'<td>{r["diff_vs_mkt_call"]:+.3f}</td><td>{r["t_vs_mkt_call"]:+.2f}</td>'
+        f'<td>{r["diff_vs_mkt_put"]:+.3f}</td><td>{r["t_vs_mkt_put"]:+.2f}</td>'
+        f'<td>{r["mean_gap_mkt_call"]:+.3f}</td>'
         f'<td>{r["mean_gap_mkt_put"]:+.3f}</td></tr>' for c, r in tb.items())
     opts = "".join(f'<option value="{c}"{" selected" if c == "iv30" else ""}>{NAMES[c]}</option>'
                    for c in lead)
@@ -201,8 +208,9 @@ SECTIONS: list[tuple[str, str, Callable[[], str]]] = [
      "LSTM A plus three option-market inputs (India VIX, 30-day implied volatility and skew), "
      "refitted each January and scored on 2017–2020.", lstm_b_section),
     ("Option pricing",
-     "What each forecast’s volatility would have charged for a NIFTY at-the-money call and put, "
-     "against the market’s price and the fair price, month-ends 2017–2020.", pricing_section),
+     "What each forecast’s volatility would have charged for a NIFTY at-the-money call and a "
+     "put struck 5% below the forward, against the market’s price and the fair price, "
+     "month-ends 2017–2020.", pricing_section),
     ("Method and caveats", "What the lab assumes, and what it leaves out.", method_section),
 ]
 

@@ -109,3 +109,11 @@ def book_errors(gaps: pd.DataFrame, src: str) -> pd.DataFrame:
     out = out.dropna()
     out["diff"] = out["e_src"] - out["e_mkt"]
     return out
+
+
+def leg_errors(gaps: pd.DataFrame, src: str, kind: str) -> pd.Series:
+    """Per sale month, one leg's |gap to fair| for `src` minus the market's, in % of F0. A month
+    where `src` lacks that leg is dropped."""
+    e = gaps[(gaps["kind"] == kind) & gaps["source"].isin([src, "market"])]
+    e = e.assign(e=e["gap_fair"].abs()).pivot(index="date", columns="source", values="e")
+    return (e[src] - e["market"]).dropna()
