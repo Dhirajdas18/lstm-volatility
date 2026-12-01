@@ -143,9 +143,18 @@ def test_cache_key_changes():
               lstm._key(x, y, 2012, 2, 5, 1, 3, 20), lstm._key(x, y, 2011, 4, 5, 1, 3, 20),
               lstm._key(x, y, 2011, 2, 6, 1, 3, 20), lstm._key(x, y, 2011, 2, 5, 2, 3, 20),
               lstm._key(x, y, 2011, 2, 5, 1, 4, 20), lstm._key(x, y, 2011, 2, 5, 1, 3, 50),
-              lstm._key(x, y, 2011, 2, 5, 1, 3, 20, clip=None)]
-    assert len({k, *others}) == 10
-    assert k == lstm._key(x, y, 2011, 2, 5, 1, 3, 20, clip=lstm.CLIP)
+              lstm._key(x, y, 2011, 2, 5, 1, 3, 20, clip=None),
+              lstm._key(x, y, 2011, 2, 5, 1, 3, 20, lr=3e-4)]
+    assert len({k, *others}) == 11
+    assert k == lstm._key(x, y, 2011, 2, 5, 1, 3, 20, clip=lstm.CLIP, lr=lstm.LR)
+
+
+def test_lr_setting():
+    g = np.random.default_rng(0)
+    X, y = g.normal(size=(60, 5, 1)).astype(np.float32), g.exponential(size=60)
+    a, b = (lstm.train_one(X[:40], y[:40], X[40:], y[40:], 4, 1, max_epochs=3, lr=v)[0]
+            .state_dict() for v in (3e-4, 1e-3))
+    assert not all(torch.equal(a[k], b[k]) for k in a)
 
 
 def test_clip_none_runs():

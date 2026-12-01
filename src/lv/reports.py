@@ -410,6 +410,11 @@ DEBUG_VARIANTS = {  # each one change from the topic-2 baseline (patience 50, cl
 DEBUG_V4_N = 8000  # diagnostic only: is the gap a data-size limit? never adoptable
 CONFIRM_SEEDS = (20261202, 20261203)
 GATE, TIE, FLOOR_WARN = 1.10, 0.005, 1.05
+# Stage 2 (user ruling 2026-12-01): V2 vs V2 at a smaller Adam step, chosen on the three seen
+# paths, then the winner judged once on five fresh paths drawn after the choice.
+STAGE2 = {"V2": {"lr2": True}, "V5": {"lr2": True, "lr": 3e-4}}
+SEEN_SEEDS = (SIM_SEED, *CONFIRM_SEEDS)
+FRESH_SEEDS = tuple(range(20261204, 20261209))
 
 
 def _sim_case(prm: dict, n: int, seed: int) -> dict:
@@ -448,7 +453,7 @@ def _debug_run(case: dict, spec: dict) -> dict:
     if spec.get("lr2"):
         x = x.assign(lr2=np.log(r**2 + 1e-8))  # squared-return size on a log scale
     wf = lstm.walk_forward(x, y, years, grid=spec.get("grid", lstm.GRID),
-                           clip=spec.get("clip", lstm.CLIP))
+                           clip=spec.get("clip", lstm.CLIP), lr=spec.get("lr", lstm.LR))
     start, end = f"{years[0]}-01-01", f"{years[-1]}-12-31"
     fc = pd.DataFrame({"lstm": wf, **{c: case[c] for c in ("true", "rv20", "floor")}},
                       index=case["days"])
@@ -462,7 +467,8 @@ def _debug_run(case: dict, spec: dict) -> dict:
             "median_abs_err": round(float((d["lstm"] / d["true"] - 1).abs().median()), 4),
             "floor_ratio": round(float(q["floor"] / q["true"]), 4),
             "configs": {yr: f["config"] for yr, f in wf.attrs["fits"].items()}, "days": len(d),
-            "years": years}
+            "years": years, "fits": wf.attrs["fits"],
+            "raw": {"ratio": ratio, "lstm": float(q["lstm"]), "rv20": float(q["rv20"])}}
 
 
 def _choose(res: dict) -> str | None:
@@ -482,7 +488,14 @@ def report_lstm_debug(out_dir: Path) -> dict:
 
     sim = json.loads((DOCS / "lstm_sim.json").read_text(encoding="utf-8"))
     prm = sim["params"]  # the 2016 GJR fit topic 2 simulated with; no real data is read here
-    case = _sim_case(prm, SIM_N, SIM_SEED)
+    cases = {}
+
+    def path(seed):
+        if seed not in cases:
+            cases[seed] = _sim_case(prm, SIM_N, seed)
+        return cases[seed]
+
+    case = path(SIM_SEED)
     res = {"baseline": _debug_run(case, {})}
     assert res["baseline"]["ratio"] == sim["runs"]["50"]["ratio"], (res["baseline"], sim["ratio"])
     for v, spec in DEBUG_VARIANTS.items():
@@ -504,23 +517,24 @@ def report_lstm_debug(out_dir: Path) -> dict:
             rule = "stop"
     confirm = {}
     if adopted:  # fresh paths drawn only now, after the choice
-        confirm = {str(s): _debug_run(_sim_case(prm, SIM_N, s), spec) for s in CONFIRM_SEEDS}
+        confirm = {str(s): _debug_run(path(s), spec) for s in CONFIRM_SEEDS}
         if not all(c["gate"] for c in confirm.values()):
             rule = "stop (confirmation failed)"
     note = (f"floor ratio {floor_ratio} > {FLOOR_WARN}: the {GATE} gate may be out of reach for "
             "any fitted model; propose re-stating the gate relative to the floor"
             if rule.startswith("stop") and floor_ratio > FLOOR_WARN else "")
 
+    s2 = _stage2(path)
     keep = ("ratio", "qlike_lstm", "qlike_true", "qlike_rv20", "gate", "median_abs_err",
             "floor_ratio")
     DOCS.mkdir(parents=True, exist_ok=True)
     (DOCS / "lstm_debug.json").write_text(json.dumps({
         **{k: {f: v[f] for f in (*keep, "of") if f in v} for k, v in res.items()},
-        "floor_ratio": floor_ratio, "adopted": adopted if not rule.startswith("stop") else None,
-        "rule": rule, "note": note,
+        "floor_ratio": floor_ratio, "chosen": adopted,
+        "adopted": adopted if not rule.startswith("stop") else None, "rule": rule, "note": note,
         "confirm": {s: {f: c[f] for f in keep} for s, c in confirm.items()},
         "params": prm, "n": SIM_N, "seed": SIM_SEED, "v4_n": DEBUG_V4_N,
-        "years": case["years"], "gate": GATE,
+        "years": case["years"], "gate": GATE, "stage2": s2["json"],
     }), encoding="utf-8")
 
     def line(v):
@@ -542,7 +556,57 @@ def report_lstm_debug(out_dir: Path) -> dict:
         "rule applied": rule + (f": {adopted}" if adopted else ""),
         **{f"confirmation seed {s}": line(c) for s, c in confirm.items()},
         **({"note": note} if note else {}),
+        **s2["print"],
     }
+
+
+def _stage2(path) -> dict:
+    """V2 vs V5 on the seen paths (lower mean ratio; within TIE, V2), then the winner on the
+    fresh paths: gate = mean ratio <= GATE and mean LSTM QLIKE < mean rv20 QLIKE."""
+    import numpy as np
+
+    from lv import lstm
+
+    keep = ("ratio", "qlike_lstm", "qlike_true", "qlike_rv20", "floor_ratio")
+    seen = {v: {s: _debug_run(path(s), spec) for s in SEEN_SEEDS} for v, spec in STAGE2.items()}
+    mean = {v: float(np.mean([o["raw"]["ratio"] for o in runs.values()]))
+            for v, runs in seen.items()}
+    chosen = "V5" if mean["V2"] - mean["V5"] > TIE else "V2"
+    fresh = {s: _debug_run(path(s), STAGE2[chosen]) for s in FRESH_SEEDS}  # drawn after the choice
+    f_ratio = float(np.mean([o["raw"]["ratio"] for o in fresh.values()]))
+    f_lstm = float(np.mean([o["raw"]["lstm"] for o in fresh.values()]))
+    f_rv20 = float(np.mean([o["raw"]["rv20"] for o in fresh.values()]))
+    gate = bool(f_ratio <= GATE and f_lstm < f_rv20)
+    means = {"ratio": round(f_ratio, 4), "qlike_lstm": round(f_lstm, 4),
+             "qlike_rv20": round(f_rv20, 4),
+             **{k: round(float(np.mean([o[k] for o in fresh.values()])), 4)
+                for k in ("qlike_true", "floor_ratio")}}
+    stops = {v: _stops({(s, yr): f for s, o in runs.items() for yr, f in o["fits"].items()},
+                       lstm.MAX_EPOCHS) for v, runs in seen.items()}
+
+    def line(o):
+        return ", ".join(f"{k} {o[k]}" for k in keep) + f", configs {o['configs']}"
+
+    return {"json": {
+        "seen": {v: {**{str(s): o["ratio"] for s, o in runs.items()}, "mean": round(mean[v], 4)}
+                 for v, runs in seen.items()},
+        "chosen": chosen,
+        "fresh": {**{str(s): {k: o[k] for k in keep} for s, o in fresh.items()}, "mean": means},
+        "gate": gate, "adopted": chosen if gate else None, "stops": stops},
+        "print": {
+            "stage 2 (V2 vs V5 = V2 + lr 3e-4; seen seeds "
+            f"{list(SEEN_SEEDS)})": "\n" + "\n".join(
+                f"  {v} seed {s}: {line(o)}" for v, runs in seen.items() for s, o in runs.items()),
+            "stage 2 seen mean ratio": {v: round(m, 4) for v, m in mean.items()},
+            "stage 2 stopping on seen paths (best epoch = restored weights; cap "
+            f"{lstm.MAX_EPOCHS})": "\n" + "\n".join(
+                f"  {v} {k}: {st}" for v, d in stops.items() for k, st in d.items()),
+            "stage 2 chosen (lower mean ratio; within 0.005: V2)": chosen,
+            "stage 2 fresh paths": "\n" + "\n".join(f"  seed {s}: {line(o)}"
+                                                    for s, o in fresh.items()),
+            "stage 2 fresh means": means,
+            f"stage 2 gate (mean ratio <= {GATE} and mean lstm qlike < mean rv20)": gate,
+            "stage 2 adopted": chosen if gate else None}}
 
 
 REPORTS["lstm-debug"] = report_lstm_debug

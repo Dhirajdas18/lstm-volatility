@@ -68,10 +68,10 @@ def _loss(o, y):
 
 
 def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int, max_epochs: int = MAX_EPOCHS,
-              patience: int = PATIENCE, clip: float | None = CLIP):
-    """One seeded run (`clip`: max gradient norm, None = no clipping). Returns (net with best
-    early-stopping weights, {epochs, best_epoch, best_es_qlike}); best_epoch is the 1-based epoch
-    whose weights are restored."""
+              patience: int = PATIENCE, clip: float | None = CLIP, lr: float = LR):
+    """One seeded run (`clip`: max gradient norm, None = no clipping; `lr`: Adam step size).
+    Returns (net with best early-stopping weights, {epochs, best_epoch, best_es_qlike}); best_epoch
+    is the 1-based epoch whose weights are restored."""
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
     torch.manual_seed(seed)
@@ -80,7 +80,7 @@ def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int, max_epochs: int = MAX_
         net.head.bias.fill_(float(np.log(np.mean(ytr))))
     Xtr, ytr, Xes = (torch.as_tensor(a, dtype=torch.float32) for a in (Xtr, ytr, Xes))
     yes = np.asarray(yes, float)
-    opt = torch.optim.Adam(net.parameters(), lr=LR)
+    opt = torch.optim.Adam(net.parameters(), lr=lr)
     g = torch.Generator().manual_seed(seed)
     best, best_state, best_ep, since, ep = np.inf, None, 0, 0, 0
     while ep < max_epochs:
@@ -120,12 +120,13 @@ def workers(per_gb: float = 0.5, keep_gb: float = 6) -> int:
 
 
 def _key(x: pd.DataFrame, y: pd.Series, year: int, hidden: int, L: int, seed: int,
-         max_epochs: int, patience: int, clip: float | None = CLIP) -> str:
+         max_epochs: int, patience: int, clip: float | None = CLIP, lr: float = LR) -> str:
     """sha256 of the SOURCES, the settings, the year, the seed and the input data bytes."""
     h = hashlib.sha256()
     for f in SOURCES:
         h.update(f.read_bytes())
-    h.update(repr((year, hidden, L, seed, max_epochs, patience, list(x.columns), clip)).encode())
+    h.update(repr((year, hidden, L, seed, max_epochs, patience, list(x.columns), clip)
+                  + (() if lr == LR else (lr,))).encode())  # default lr: keys unchanged
     for a in (x.index.asi8, x.to_numpy(float), y.index.asi8, y.to_numpy(float)):
         h.update(np.ascontiguousarray(a).tobytes())
     return h.hexdigest()
@@ -147,7 +148,7 @@ def _job(a: dict) -> dict:
     """Train one (year, config, seed); return its ES and year variance forecasts and epochs. With
     a cache path, written atomically (tmp + rename) so a killed run resumes."""
     net, info = train_one(a["Xtr"], a["ytr"], a["Xes"], a["yes"], a["hidden"], a["seed"],
-                          a["max_epochs"], a["patience"], a["clip"])
+                          a["max_epochs"], a["patience"], a["clip"], a["lr"])
     out = {"f_es": _predict(net, a["Xes"]), "f_year": _predict(net, a["Xy"]),
            "epochs": info["epochs"], "best_epoch": info["best_epoch"]}
     if a["path"] is not None:
@@ -170,7 +171,7 @@ def _es_qlike(cfg, yes, f) -> float:
 def walk_forward(x: pd.DataFrame, y: pd.Series, years, grid=GRID, seeds=SEEDS,
                  workers: int | None = None, cache: Path | None = CACHE,
                  max_epochs: int = MAX_EPOCHS, patience: int = PATIENCE,
-                 clip: float | None = CLIP) -> pd.Series:
+                 clip: float | None = CLIP, lr: float = LR) -> pd.Series:
     """Annualised vol `lstm` for every day of `years` (NaN where no full window). Each year Y:
     scaler from rows < Y-01-01, purged train / early-stopping split of fit rows, every (hidden,
     L) in `grid` x `seeds` trained; per config the seeds' variances are averaged and the config
@@ -193,7 +194,7 @@ def walk_forward(x: pd.DataFrame, y: pd.Series, years, grid=GRID, seeds=SEEDS,
             plan[year, (hidden, L)] = {"yes": lab[ies], "dates": d[iy], "n_train": int(itr.sum()),
                                        "n_es": int(ies.sum()), "es_start": es[0]}
             for seed in seeds:
-                key = _key(x, y, year, hidden, L, seed, max_epochs, patience, clip)
+                key = _key(x, y, year, hidden, L, seed, max_epochs, patience, clip, lr)
                 path = None if cache is None else cache / f"{key}.npz"
                 if path is not None and path.exists():
                     done[year, (hidden, L), seed] = _load(path)
@@ -201,7 +202,7 @@ def walk_forward(x: pd.DataFrame, y: pd.Series, years, grid=GRID, seeds=SEEDS,
                 jobs.append(((year, (hidden, L), seed), {
                     "Xtr": X[itr], "ytr": lab[itr], "Xes": X[ies], "yes": lab[ies], "Xy": X[iy],
                     "hidden": hidden, "seed": seed, "max_epochs": max_epochs,
-                    "patience": patience, "clip": clip, "path": path}))
+                    "patience": patience, "clip": clip, "lr": lr, "path": path}))
     if jobs and n_work > 1:
         ctx = multiprocessing.get_context("spawn")
         with ctx.Pool(min(n_work, len(jobs)), initializer=_init) as pool:
