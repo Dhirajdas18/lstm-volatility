@@ -870,7 +870,7 @@ def report_pricing(out_dir: Path) -> dict:
 
     # Gate first: iv30_raw reads the same surface at 30 days, so its ATM call must sit near market.
     atm = gaps[(gaps["source"] == "iv30_raw") & (gaps["kind"] == "call")]["gap_mkt"].dropna()
-    gate = {"median_abs_atm_gap_iv30_raw": r4(atm.abs().median()), "limit": 0.15}
+    gate = {"median_abs_atm_gap_iv30_raw": r4(atm.abs().median()), "limit": 0.15, "n": len(atm)}
     gate["pass"] = bool(atm.abs().median() <= gate["limit"])
     DOCS.mkdir(parents=True, exist_ok=True)
     if not gate["pass"]:
@@ -939,7 +939,7 @@ def report_pricing(out_dir: Path) -> dict:
                                   **{s: {k: (v if k == "n" else r4(v)) for k, v in r.items()}
                                      for s, r in ex_crash.items()}},
         "gate": gate,
-        "table": {s: {k: (int(v) if k == "months_better" else r4(v)) for k, v in r.items()}
+        "table": {s: {k: (int(v) if k.startswith("months_better") else r4(v)) for k, v in r.items()}
                   for s, r in table.items()},
         "market": {k: r4(v) for k, v in market.items()}, "series": series}), encoding="utf-8")
 

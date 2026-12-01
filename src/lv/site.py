@@ -169,11 +169,11 @@ def pricing_section() -> str:
     tb, mk = d["table"], d["market"]
     lead = ("gjr", "iv30", "lstm_a")
     each = ", ".join(
-        f"{NAMES[c]} {tb[c]['mean_e']:.3f}% (call {tb[c]['diff_vs_mkt_call']:+.3f}, t "
+        f"{NAMES[c]} (mean miss {tb[c]['mean_e']:.3f}%; call {tb[c]['diff_vs_mkt_call']:+.3f}, t "
         f"{tb[c]['t_vs_mkt_call']:+.2f}; put {tb[c]['diff_vs_mkt_put']:+.3f}, t "
         f"{tb[c]['t_vs_mkt_put']:+.2f})" for c in lead)
     headline = (f"The market’s call plus put missed the fair price by {mk['mean_e']:.3f}% of the "
-                f"forward price on average. Scaled implied and VIX came closer, but on the put "
+                f"forward price on average. Scaled implied came closer, but on the put "
                 f"leg: the fair price is one flat volatility with no skew, so the market’s skew "
                 f"counts as a miss. Difference from the market per leg, in % of the forward price "
                 f"(forecast’s miss minus the market’s; negative is closer): {each}.")
