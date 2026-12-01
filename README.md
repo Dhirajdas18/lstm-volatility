@@ -12,13 +12,13 @@ one day (2012-05-31) was off by 0.5% against NSE; only derived results are commi
 
 ## Features
 
-- [x] 1. NIFTY history and the 21-day realised-volatility target
-- [x] 2. Rival forecasts: 20-day volatility, HAR, GJR-GARCH, India VIX, implied volatility
-- [x] 3. Scoring: QLIKE and the Diebold-Mariano test on a common sample
-- [ ] 4. The LSTM forecaster, fitted yearly walk-forward
-- [ ] 5. LSTM against the rivals on 2017-2020
-- [ ] 6. Trading on implied versus forecast volatility, measured through option pricing
-- [ ] 7. The final check on 2021 onward, run once
+- [x] NIFTY history, the 21-day volatility target, and the five rival forecasts scored on 2017–2020
+- [ ] LSTM forecaster from price history only, fitted yearly walk-forward
+- [ ] LSTM with option-market inputs (India VIX, implied volatility)
+- [ ] Forecast error measured as a Black–Scholes option-pricing error
+- [ ] Trading implied versus forecast volatility, and choosing the model
+- [ ] The final check on 2021–2026, run once
+- [ ] Verdict
 
 ## Findings
 
