@@ -26,9 +26,13 @@ def report_rivals(out_dir: Path) -> dict:
     h = history.history()
     fc = rivals.rivals()
     # Not a rival for later topics: the same 30-day implied vol before the yearly scale factor.
-    fc["iv30_raw"] = rivals.iv30(data.svi()).reindex(fc.index)
+    svi = data.svi()
+    fc["iv30_raw"] = rivals.iv30(svi).reindex(fc.index)
     y = rv21(h["r"])
     sb = score.scoreboard(fc, y, START, END)
+    dm = {vs: score.scoreboard(fc, y, START, END, vs=vs)[f"dm_t_vs_{vs}"]
+          for vs in ("gjr", "iv30_raw")}
+    cal = h.attrs["calendar"]
     d = fc.loc[START:END].assign(y=y).dropna()
     d = d[target_end(y.index).reindex(d.index) <= pd.Timestamp(END)]
     raw = fc.loc[START:END]
@@ -65,6 +69,8 @@ def report_rivals(out_dir: Path) -> dict:
         "rival mean / mean rv21": {c: round(float(d[c].mean() / t), 3) for c in fc.columns},
         "scoreboard (qlike: lower is better; dm_t > 0: loses to iv30)": "\n"
         + sb.round(4).to_string(),
+        "diebold-mariano t vs gjr and vs unscaled implied (> 0: loses to it)": "\n"
+        + pd.DataFrame(dm).round(2).to_string(),
         "qlike by year (mean daily loss)": "\n" + by_year.round(4).to_string(),
         f"qlike excluding {len(d) - int((~crash).sum())} days 2020-02-15..2020-05-01 "
         f"(n {int((~crash).sum())})": "\n" + pd.DataFrame(
@@ -82,6 +88,17 @@ def report_rivals(out_dir: Path) -> dict:
         "gjr params by year": {yr: {k: round(v, 4) for k, v in f["gjr"].items()}
                                for yr, f in fits.items()},
         "history": f"{h.index[0]:%Y-%m-%d} to {h.index[-1]:%Y-%m-%d}, {len(h)} days",
+        "trading days per year, history vs NSE calendar (Muhurat left out)": "\n"
+        + cal["days"].T.to_string(),
+        "trading days, history vs NSE calendar, all years": cal["days"].sum().to_dict(),
+        "days filled from NSE index files": cal["filled"],
+        f"NSE days still missing (next return spans two days; {len(cal['unfilled'])})": (
+            cal["unfilled"]),
+        "history days not in the NSE calendar": cal["extra"],
+        "Muhurat sessions dropped": cal["muhurat_dropped"],
+        "Muhurat dates: NSE session, traded value / nearby median": "\n"
+        + history.muhurat_check().round(3).to_string(),
+        "svi slices sharing a date and T (monthly kept)": rivals.duplicate_t(svi),
         "yahoo vs lake 2013 overlap (open/close max |diff|)": (
             f"{h.attrs['check']['common_days']} days, open {h.attrs['check']['open_max']:.2e}, "
             f"close {h.attrs['check']['close_max']:.2e}, ok {h.attrs['check']['ok']}"),
@@ -90,6 +107,10 @@ def report_rivals(out_dir: Path) -> dict:
             f"{h.attrs['official']['open_max']:.2e}, close {h.attrs['official']['close_max']:.2e},"
             f" high {h.attrs['official']['high_max']:.4%}, low {h.attrs['official']['low_max']:.4%}"
             f"; days only NSE has: {h.attrs['official']['only_nse']}"),
+        "yahoo 2008-2012 open == previous close share (gate <= 5%)": (
+            f"{h.attrs['check']['open_eq_prev_share']:.2%}"),
+        "yahoo 2008-2012 high > low share (not used)": (
+            f"{h.attrs['check']['range_ok_share']:.2%}"),
         "yahoo_ok (open+close used from 2008)": h.attrs["yahoo_ok"],
         "yahoo_hl_ok (high/low used)": h.attrs["yahoo_hl_ok"],
     }
