@@ -268,6 +268,8 @@ def test_option_inputs_ffill_only():
     vix2[later], iv2[later], skew2[later] = 99.0, 0.9, 0.9
     y = lstm.option_inputs(hist, vix2, iv2, skew2)
     pd.testing.assert_frame_equal(x.loc[:d], y.loc[:d])
+    with pytest.raises(ValueError, match="iv30"):  # no iv30 at all: refuse, never keep every row
+        lstm.option_inputs(hist, vix, iv * np.nan, skew)
 
 
 def test_equal_es_rows():

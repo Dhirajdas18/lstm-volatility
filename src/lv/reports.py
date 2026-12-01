@@ -149,6 +149,7 @@ REPORTS["rivals"] = report_rivals
 
 SIM_N, SIM_SEED = 4000, 20261201
 PATIENCES = (20, 50)  # the failed first gate run, then the one allowed rerun
+RECORD = {"20": 1.2345, "50": 1.2124}  # topic-2 ratios (input r, 5 seeds); reruns must match
 CHANGED = "patience 20 -> 50 after the patience-20 gate failed; one rerun; threshold 1.10 unchanged"
 
 
@@ -190,9 +191,11 @@ def _caps(fits: dict, max_epochs: int) -> dict:
 
 
 def report_lstm_sim(out_dir: Path) -> dict:
-    """Gate before any real-data fit: on GJR-t returns simulated with the 2016 GJR parameters, the
-    LSTM walk-forward on the last two whole years must score QLIKE <= 1.10 x the true GJR
-    forecast's and below the 20-day forecast's. Run at patience 20 (failed) and 50 (the gate)."""
+    """Simulation check: on GJR-t returns simulated with the 2016 GJR parameters, the LSTM
+    walk-forward on the last two whole years against the true GJR forecast. Topic 2's record runs
+    (input r, 5 seeds, patience 20 then 50; both failed the 1.10 gate) are rerun and must match;
+    the adopted machinery (inputs r + lr2, 20 seeds) is run on the same path as an illustration.
+    The gate of record is lstm-debug's stage-3 fresh-path mean (docs/data/lstm_debug.json)."""
     import json
 
     import numpy as np
@@ -211,9 +214,15 @@ def report_lstm_sim(out_dir: Path) -> dict:
     days = r.index[r.index.year.isin(years)]
     true = rivals._gjr_path(100 * r, prm, days)
     rv20 = np.sqrt(252 * (r**2).rolling(20).mean()).loc[days]
+    specs = {**{str(p): (x, {"patience": p, "seeds": SEEDS5}) for p in PATIENCES},
+             "adopted": (lstm.with_lr2(x), {})}  # default machinery: 20 seeds, patience 50
+    labels = {"20": "topic-2 record, patience 20 (input r, 5 seeds)",
+              "50": "topic-2 record, patience 50 (input r, 5 seeds)",
+              "adopted": "adopted, inputs r + lr2, 20 seeds, patience 50 (illustration on this "
+                         "path, not re-gated)"}
     runs, out = {}, {}
-    for pat in PATIENCES:
-        wf = lstm.walk_forward(x, y, years, patience=pat)
+    for pat, (xin, kw) in specs.items():
+        wf = lstm.walk_forward(xin, y, years, **kw)
         fc = pd.DataFrame({"lstm": wf, "true": true, "rv20": rv20}, index=days)
         sb = score.scoreboard(fc, y, start, end, vs="true")
         d = fc.loc[start:end].assign(y=y).dropna()
@@ -221,7 +230,7 @@ def report_lstm_sim(out_dir: Path) -> dict:
         q = sb["qlike"]
         ratio = float(q["lstm"] / q["true"])
         fits = wf.attrs["fits"]
-        runs[str(pat)] = {
+        runs[pat] = {
             "qlike_lstm": round(float(q["lstm"]), 4), "qlike_true": round(float(q["true"]), 4),
             "qlike_rv20": round(float(q["rv20"]), 4), "ratio": round(ratio, 4),
             "median_abs_err": round(float((d["lstm"] / d["true"] - 1).abs().median()), 4),
@@ -229,12 +238,16 @@ def report_lstm_sim(out_dir: Path) -> dict:
             "median_epochs": float(np.median([e for f in fits.values() for e in f["epochs"]])),
             "stops": _stops(fits, lstm.MAX_EPOCHS),
             "smooth": _smooth(d)}
-        out[f"patience {pat}"] = {
-            **{k: v for k, v in runs[str(pat)].items() if k not in ("stops", "smooth")},
+        if pat == "adopted":
+            del runs[pat]["gate"]  # judged on fresh paths in lstm-debug, not on this seen path
+        else:
+            assert runs[pat]["ratio"] == RECORD[pat], (pat, runs[pat]["ratio"])
+        out[labels[pat]] = {
+            **{k: v for k, v in runs[pat].items() if k not in ("stops", "smooth")},
             "sd of daily log change on the scored days (lstm, true, realised y); "
-            "slope of log lstm on log true": runs[str(pat)]["smooth"],
+            "slope of log lstm on log true": runs[pat]["smooth"],
             f"stopping, scored years (best epoch = restored weights; cap {lstm.MAX_EPOCHS})": "\n"
-            + "\n".join(f"    {k}: {v}" for k, v in runs[str(pat)]["stops"].items()),
+            + "\n".join(f"    {k}: {v}" for k, v in runs[pat]["stops"].items()),
             "scoreboard (qlike: lower is better; dm_t > 0: loses to the true forecast)": "\n"
             + sb.round(4).to_string(),
             "lstm fits by year": {yr: {
@@ -242,11 +255,18 @@ def report_lstm_sim(out_dir: Path) -> dict:
                 "es_qlike": {c: round(v, 4) for c, v in f["es_qlike"].items()},
                 "seed_sd": round(f["seed_sd"], 4), "n_train": f["n_train"], "n_es": f["n_es"],
                 "es_start": f"{f['es_start']:%Y-%m-%d}"} for yr, f in fits.items()}}
-    main = runs[str(PATIENCES[-1])]  # d is the last (patience 50) run's sample
+    main = runs["adopted"]  # d is the last (adopted) run's sample
+    s3 = json.loads((DOCS / "lstm_debug.json").read_text(encoding="utf-8"))["stage3"]
+    single = [v["ratio"] for k, v in s3["fresh"].items() if k != "mean"]
+    record = {"adopted": s3["adopted"], "gate": s3["gate"], "paths": len(single),
+              "seeds": list(map(int, (k for k in s3["fresh"] if k != "mean"))),
+              "mean_ratio": s3["fresh"]["mean"]["ratio"],
+              "mean_floor_ratio": s3["fresh"]["mean"]["floor_ratio"],
+              "min_ratio": min(single), "max_ratio": max(single)}
 
     DOCS.mkdir(parents=True, exist_ok=True)
     (DOCS / "lstm_sim.json").write_text(json.dumps({
-        **main, "runs": runs, "changed": CHANGED,
+        **main, "runs": runs, "changed": CHANGED, "gate_of_record": record,
         "params": prm, "n": SIM_N, "seed": SIM_SEED, "years": years, "days": len(d),
         "dates": [f"{t:%Y-%m-%d}" for t in d.index],
         **{c: [round(100 * float(v), 2) for v in d[c]] for c in ("lstm", "true", "y")},
@@ -258,13 +278,14 @@ def report_lstm_sim(out_dir: Path) -> dict:
     ax.plot(d.index, 100 * d["true"], color=plots.TEXT, lw=2.4, label="True GJR forecast")
     ax.plot(d.index, 100 * d["lstm"], color=plots.SERIES[0], lw=1.2, label="LSTM forecast")
     ax.set_ylabel("Volatility, % a year")
-    ax.set_title(f"On simulated returns the LSTM tracks the true volatility, {years[0]}–{years[-1]}"
-                 if main["gate"] else f"On simulated returns the LSTM misses the true volatility, "
-                 f"{years[0]}–{years[-1]}")
+    ax.set_title(f"On one simulated path the LSTM's error is {main['ratio']:.2f}× the true "
+                 f"forecast's, {years[0]}–{years[-1]}")
     ax.legend(loc="upper right")
     plots.save(fig, out_dir, "lstm_sim")
     return {
-        "gate at patience 50 (lstm qlike <= 1.10 x true and < rv20)": main["gate"],
+        "gate of record (lstm-debug stage 3: mean lstm/true qlike ratio <= 1.10 and lstm < rv20 "
+        "on fresh paths)": "\n" + "\n".join(f"  {k}: {v}" for k, v in record.items()),
+        "topic-2 record ratios reproduced": {k: runs[k]["ratio"] for k in RECORD},
         "changed": CHANGED,
         **{k: "\n" + "\n".join(f"  {a}: {b}" for a, b in v.items()) for k, v in out.items()},
         "simulation": f"GJR-t, {SIM_N} business days from {r.index[0]:%Y-%m-%d} to "
@@ -282,8 +303,10 @@ A_YEARS = range(2016, 2021)  # 2016 is burn-in, never scored
 
 
 def report_lstm_a(out_dir: Path) -> dict:
-    """Topic 2: LSTM A (inputs r and gap only), refit every January 2016-2020, scored against the
-    topic-1 rivals on 2017-2020 with DM t vs GJR (lead) and vs the scaled 30-day implied vol."""
+    """LSTM A (history only: r, gap and lr2 = log r^2; the adopted 20-seed machinery), refit every
+    January 2016-2020, scored against the topic-1 rivals on 2017-2020 with DM t vs GJR (lead) and
+    vs the scaled 30-day implied vol. Topic 2's first run (inputs r and gap, 5 seeds) is kept in
+    the JSON as first_run."""
     import json
     import time
 
@@ -296,7 +319,7 @@ def report_lstm_a(out_dir: Path) -> dict:
     h = history.history()
     y = rv21(h["r"])
     t0 = time.perf_counter()
-    wf = lstm.walk_forward(h[["r", "gap"]], y, A_YEARS)
+    wf = lstm.walk_forward(lstm.with_lr2(h[["r", "gap"]]), y, A_YEARS)
     secs = time.perf_counter() - t0
     fc = rivals.rivals()
     fc["iv30_raw"] = rivals.iv30(data.svi()).reindex(fc.index)
@@ -326,19 +349,25 @@ def report_lstm_a(out_dir: Path) -> dict:
                          "n_train": f["n_train"], "n_es": f["n_es"],
                          "es_start": f"{f['es_start']:%Y-%m-%d}"} for yr, f in fits.items()}
     DOCS.mkdir(parents=True, exist_ok=True)
+    old = DOCS / "lstm_a.json"
+    old = json.loads(old.read_text(encoding="utf-8")) if old.exists() else {}
+    first = old.get("first_run") or {  # topic 2's committed run, carried forward unchanged
+        "setup": "inputs r and gap, 5 seeds", "score": old["score"]["lstm_a"],
+        "qlike_by_year": {yr: v["lstm_a"] for yr, v in old["qlike_by_year"].items()}}
     (DOCS / "lstm_a.json").write_text(json.dumps({
         "dates": [f"{x:%Y-%m-%d}" for x in d.index], "rv21": pct(d["y"]),
         **{c: pct(d[c]) for c in fc.columns},
         "score": {c: {k: r4(v) for k, v in r.items()} for c, r in sb.iterrows()},
         "qlike_by_year": {str(yr): {c: r4(v) for c, v in r.items()}
                           for yr, r in by_year.iterrows()},
-        "fits": fitrows, "caps": caps,
+        "fits": fitrows, "caps": caps, "first_run": first,
     }), encoding="utf-8")
 
     labels = {"rv20": "20-day", "har": "HAR", "gjr": "GJR-GARCH", "vix": "India VIX",
               "iv30": "30-day implied", "iv30_raw": "Implied, unscaled", "lstm_a": "LSTM A"}
     _plot_lstm_a(d, sb, labels, out_dir, plots)
     return {
+        "inputs": list(lstm.with_lr2(h[["r", "gap"]]).columns),
         "walk-forward time (s; cached fits load in seconds)": round(secs),
         "common sample": f"{len(d)} days, {d.index[0]:%Y-%m-%d} to {d.index[-1]:%Y-%m-%d}",
         "lstm_a missing 2017-20 (days)": int(fc["lstm_a"].loc[START:END].isna().sum()),
@@ -353,6 +382,10 @@ def report_lstm_a(out_dir: Path) -> dict:
         "scoreboard (qlike: lower is better; dm_t > 0: loses to gjr / iv30)": "\n"
         + sb.round(4).to_string(),
         "qlike by year (mean daily loss)": "\n" + by_year.round(4).to_string(),
+        f"first run ({first['setup']}), kept from topic 2": "\n" + "\n".join(
+            f"  {k}: {v}" for k, v in first.items() if k != "setup"),
+        "rank of lstm_a by qlike among the 7 forecasts (1 = best)": int(
+            sb["qlike"].rank().loc["lstm_a"]),
         "share of days lstm_a loss < gjr loss, by year": {
             int(k): round(float(v), 3) for k, v in wins.items()},
         f"qlike excluding {int(crash.sum())} days 2020-02-15..2020-05-01 "

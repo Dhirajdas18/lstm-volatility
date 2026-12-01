@@ -74,12 +74,13 @@ def lstm_a_section() -> str:
     headline = (f"LSTM A’s error was {a['rel_to_rv20']:.2f} times the 20-day forecast’s, against "
                 f"{g['rel_to_rv20']:.2f} for GJR-GARCH (t {a['dm_t_vs_gjr']:+.2f} against GJR; "
                 f"{a['dm_t_vs_iv30']:+.2f} against scaled implied).")
-    beat = "beat" if sim["qlike_lstm"] < sim["qlike_rv20"] else "did not beat"
-    simnote = ("Before this run, the same fitting was checked on simulated returns whose true "
-               f"volatility is known. LSTM A {'passed' if sim['gate'] else 'missed'} that check, "
-               "after one allowed change of the stopping patience: "
-               f"its error was {sim['ratio']:.2f} times the true forecast’s (limit 1.10), and it "
-               f"{beat} the 20-day forecast there.")
+    g = sim["gate_of_record"]
+    simnote = ("Before this run, the fitting was checked on simulated returns whose true "
+               "volatility is known. The first setup missed that check; after three rounds of "
+               f"changes made on simulated data only, LSTM A {'passed' if g['gate'] else 'missed'} "
+               f"it on {g['paths']} fresh simulated paths: its error averaged "
+               f"{g['mean_ratio']:.2f} times the true forecast’s (limit 1.10; a GARCH model "
+               f"refitted on the same paths scored {g['mean_floor_ratio']:.2f}).")
     t = lambda v: "—" if v is None else f"{v:+.2f}"  # noqa: E731
     rows = "".join(
         f'<tr{PICK if c == "lstm_a" else ""}><th scope="row"><span class="text">{NAMES[c]}</span>'

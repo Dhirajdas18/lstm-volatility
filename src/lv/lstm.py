@@ -43,7 +43,10 @@ def option_inputs(hist: pd.DataFrame, vix: pd.Series, iv: pd.Series,
     opt = pd.DataFrame({"vix": np.log(vix.reindex(hist.index)),
                         "iv30": np.log(iv.reindex(hist.index)),
                         "skew30": skew.reindex(hist.index)})
-    x = with_lr2(hist[["r", "gap"]]).join(opt.ffill()).loc[opt["iv30"].first_valid_index():]
+    first = opt["iv30"].first_valid_index()
+    if first is None:  # .loc[None:] would keep every row
+        raise ValueError("option_inputs: iv30 has no valid value on history()'s index")
+    x = with_lr2(hist[["r", "gap"]]).join(opt.ffill()).loc[first:]
     filled = opt.loc[x.index].isna() & x[OPTION_COLS].notna()
     x.attrs["filled"] = {int(yr): {c: int(v) for c, v in g.sum().items()}
                          for yr, g in filled.groupby(filled.index.year)}

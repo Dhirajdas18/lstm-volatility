@@ -18,8 +18,8 @@ made on that date, before those days happened. A good forecast hugs the dark lin
 <thead><tr><th scope="col"><span class="text">Forecast</span></th>$yearhead</tr></thead>
 <tbody>$yearrows</tbody></table></div>
 <div class="table-scroll"><table class="data compact">
-<caption>Each January LSTM A is refitted: four sizes are trained five times each (different random starts), and the size with the lowest error on the last fifth of the fit years is kept. Spread is how far the five runs’ forecasts sit apart, on average, in % a year.</caption>
-<thead><tr><th scope="col"><span class="text">Forecast year</span></th><th scope="col">Memory size</th><th scope="col">Days read</th><th scope="col">Training passes (5 runs, cap 200)</th><th scope="col">Spread</th></tr></thead>
+<caption>Each January LSTM A is refitted: four sizes are trained twenty times each (different random starts), and the size with the lowest error on the last fifth of the fit years is kept. Spread is how far the twenty runs’ forecasts sit apart, on average, in % a year.</caption>
+<thead><tr><th scope="col"><span class="text">Forecast year</span></th><th scope="col">Memory size</th><th scope="col">Days read</th><th scope="col">Training passes (20 runs, cap 200)</th><th scope="col">Spread</th></tr></thead>
 <tbody>$fitrows</tbody></table></div>
 <script id="lv-lstm-a" type="application/json">$data</script>
 <script>$js</script>
