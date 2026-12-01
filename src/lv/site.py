@@ -34,6 +34,8 @@ PRICING = Template((HERE / "pricing.html").read_text(encoding="utf-8"))
 PRICINGJS = (HERE / "pricing.js").read_text(encoding="utf-8")
 TRADE = Template((HERE / "trade.html").read_text(encoding="utf-8"))
 TRADEJS = (HERE / "trade.js").read_text(encoding="utf-8")
+CHECK = Template((HERE / "check.html").read_text(encoding="utf-8"))
+CHECKJS = (HERE / "check.js").read_text(encoding="utf-8")
 RULES = {"every": "Sell every month", "med_lstm_a": "Median rule, LSTM A",
          "med_lstm_b": "Median rule, LSTM B", "med_rv20": "Median rule, 20-day",
          "med_gjr": "Median rule, GJR-GARCH (reference)",
@@ -233,6 +235,50 @@ def trade_section() -> str:
                             data=json.dumps(data), js=TRADEJS)
 
 
+def check_section() -> str:
+    d = _load("check")
+    if d is None:
+        return '<p class="note">The once-only check on 2021–2026 has not run yet.</p>'
+    v, vd, ru, sc = d["verdict"], d["verdict_dated"], d["rules"], d["score"]
+    ok = lambda b: "pass" if b else "fail"  # noqa: E731
+    a, first, last = ru["med_lstm_a"], d["months"][0], d["months"][-1]
+    headline = (
+        f"The filter is not adopted: it passed two of the three tests and failed the second, "
+        f"its own t of {v['t']:.2f} being under 2. On the {d['n_months']} month-ends from {first} "
+        f"to {last}, LSTM A’s median rule earned {a['mean']:+.4f}% of the forward price a month "
+        f"and beat the 20-day rule by {v['diff_mean']:+.4f} (bootstrap p {v['p']:.4f}). "
+        f"Beside the verdict, with each trade charged the tax of its own day, all three tests "
+        f"pass (t {vd['t']:.2f}); the rule fixed before the run uses today’s rates, so this does "
+        f"not change the verdict.")
+    tests = (
+        ("1. Beat the 20-day rule", "mean gap above 0, bootstrap p under 0.05",
+         f"{v['diff_mean']:+.4f}, p {v['p']:.4f}", v["p_pass"],
+         f"{vd['diff_mean']:+.4f}, p {vd['p']:.4f}", vd["p_pass"]),
+        ("2. Own t", "Newey–West t of 2 or more", f"{v['t']:.2f}", v["t_pass"],
+         f"{vd['t']:.2f}", vd["t_pass"]),
+        ("3. Worst fall", f"no deeper than 24 months of its mean ({-v['limit']:.2f})",
+         f"{v['fall']:.2f}", v["fall_pass"], f"{vd['fall']:.2f}", vd["fall_pass"]))
+    test_rows = "".join(
+        f'<tr><th scope="row"><span class="text">{n}</span></th><td><strong>{ok(p)}</strong></td>'
+        f'<td>{m}</td><td>{need}</td><td>{md} ({ok(pd_)})</td></tr>'
+        for n, need, m, p, md, pd_ in tests)
+    ts = lambda v: "—" if v is None else f"{v:+.2f}"  # noqa: E731
+    rows = "".join(
+        f'<tr{PICK if k == "med_lstm_a" else ""}><th scope="row"><span class="text">{RULES[k]}'
+        f'</span></th><td>{r["traded"]}</td><td>{r["mean"]:+.4f}</td><td>{ts(r["t"])}</td>'
+        f'<td>{round(r["pos"] * r["n"])}</td><td>{r["worst"]:+.2f}</td><td>{r["fall"]:+.2f}</td>'
+        f'<td>{r["mean_dated"]:+.4f}</td></tr>' for k, r in ru.items())
+    scores = (
+        f"Forecast error on {sc['rv20']['n']:,.0f} days of 2021–2026 (QLIKE, lower is better): "
+        + ", ".join(f"{NAMES[c]} {sc[c]['qlike']:.4f}" for c in ("iv30", "gjr", "lstm_a", "rv20"))
+        + ". LSTM A’s Diebold–Mariano t against scaled implied is "
+        f"{ts(sc['lstm_a']['dm_t_vs_iv30'])}, so scaled implied volatility forecast better.")
+    data = {"months": d["series"]["months"], "net": d["series"]["net"], "names": RULES}
+    return CHECK.substitute(headline=headline, tests=test_rows, rows=rows, n=d["n_months"],
+                            first=first, last=last, scores=scores, data=json.dumps(data),
+                            js=CHECKJS)
+
+
 def method_section() -> str:
     return (HERE / "method.html").read_text(encoding="utf-8")
 
@@ -255,6 +301,9 @@ SECTIONS: list[tuple[str, str, Callable[[], str]]] = [
      "A NIFTY call and put sold and hedged each month-end of 2017–2020, sold only in months "
      "when implied volatility was rich against a forecast, and the choice between LSTM A and "
      "LSTM B by after-cost profit. Paper only.", trade_section),
+    ("Once-only check",
+     "The chosen rule run once on the 2021–2026 month-ends, under a rule fixed and committed "
+     "before any 2021 data was read. Paper only.", check_section),
     ("Method and caveats", "What the lab assumes, and what it leaves out.", method_section),
 ]
 

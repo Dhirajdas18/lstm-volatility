@@ -25,3 +25,11 @@ def test_all_zero_rule_rehearsal_prints():
     assert r["t"] is None and r["t_pass"] is False
     # the report's print path
     assert {k: (v if isinstance(v, bool) else r4(v)) for k, v in r.items()}["t"] is None
+
+
+def test_check_section_shows_verdict_from_check_json():
+    d = json.loads((site.DATA / "check.json").read_text(encoding="utf-8"))
+    html = site.check_section()
+    assert d["verdict"]["reopens"] is False and "is not adopted" in html
+    assert "Own t</span></th><td><strong>fail</strong></td><td>1.90</td>" in html  # test 2
+    assert html.count("<strong>pass</strong>") == 2

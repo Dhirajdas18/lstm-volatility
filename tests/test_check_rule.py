@@ -3,6 +3,8 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
+
 from lv import check, lstm, pipeline, score, trade
 from lv.reports import CHECK_PINS, POOL0
 
@@ -13,9 +15,10 @@ def _rule():
     return json.loads(RULE.read_text(encoding="utf-8"))
 
 
-def test_rule_pending_and_pins_match_tree():
+def test_rule_done_and_pins_match_tree():
     r = _rule()
-    assert r["status"] == "pending"
+    assert r["status"] == "done"  # the check has run once
+    assert r["results"]["verdict"]["reopens"] is False
     assert r["fixed"].startswith("2026-12-02")
     assert set(r["pins"]) == set(CHECK_PINS)
     assert all(r["pins"][k] == check.sha(Path(k)) for k in CHECK_PINS)
@@ -44,9 +47,13 @@ def test_rule_numbers_equal_code_constants():
 def test_claim_dry_run_on_copy(tmp_path):
     p = tmp_path / "check.json"
     shutil.copy(RULE, p)
-    check.claim(p, {k: Path(k) for k in CHECK_PINS})
+    with pytest.raises(RuntimeError, match="runs once only"):  # a second run refuses
+        check.claim(p, {k: Path(k) for k in CHECK_PINS})
+    r = _rule()
+    p.write_text(json.dumps({**r, "status": "pending"}), encoding="utf-8")
+    check.claim(p, {k: Path(k) for k in CHECK_PINS})  # pins still match the tree
     assert json.loads(p.read_text())["status"] == "running"
-    assert _rule()["status"] == "pending"
+    assert _rule()["status"] == "done"
 
 
 def test_md_names_every_pin():

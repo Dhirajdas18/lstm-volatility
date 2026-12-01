@@ -30,7 +30,7 @@
   function drawRatio() {
     const f = pick.value, name = pick.selectedOptions[0].textContent;
     const r = D.ratio[f], m = D.median[f], pnl = D.net["med_" + f];
-    const g = D.series.signal[f];
+    const g = D.signal[f];
     const info = D.months.map((_, i) => [m[i], g[i] > 0 ? "sold" : "not sold", pnl[i]]);
     const sold = D.months.map((_, i) => i).filter((i) => g[i] > 0);
     Plotly.react("c-trade-ratio", [

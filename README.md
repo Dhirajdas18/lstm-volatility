@@ -17,7 +17,7 @@ one day (2012-05-31) was off by 0.5% against NSE; only derived results are commi
 - [x] LSTM with option-market inputs (India VIX, implied volatility)
 - [x] Forecast error measured as a Black–Scholes option-pricing error
 - [x] Trading implied versus forecast volatility, and choosing the model
-- [ ] The final check on 2021–2026, run once
+- [x] The final check on 2021–2026, run once
 - [ ] Verdict
 
 ## Findings
@@ -122,21 +122,31 @@ Each month-end from January 2017 to November 2020 (47 months), the book sells th
 - **The rules that sold in February 2020 carry the same worst month.** Selling every month, the LSTM A and LSTM B median rules, "above 1" on LSTM A and the earlier simulator's rule all lost 4.10% of the forward price on the options sold on 2020-02-28. The 20-day and GJR-GARCH median rules sat that month out; their worst month was −0.82, on the options sold on 2018-09-28, and their worst running falls −1.33 and −1.15, against −4.25 for LSTM A's rule, −6.97 for LSTM B's and −6.52 for selling every month.
 - **Buying the same options in the cheap months lost money, and the tax in force at the time was lower.** Buying and hedging in months below the median lost 0.0479 a month on LSTM A's signal (21 months, t −0.67) and 0.0796 on LSTM B's (11 months, t −2.67). With the securities transaction tax in force on each sale date instead of today's, the means are higher: 0.2066 for LSTM A's rule, 0.1432 for B's, 0.2105 for the 20-day's and 0.1935 for selling every month; the choice uses today's rates.
 
-### The once-only check: rule fixed before the run
+### 6. Run once on 2021–2026, LSTM A's filter beat the same rule on the 20-day forecast, but its own t was 1.90, under 2, so it is not adopted
 
-The rule for the 2021–2026 check is in [`runs/check-rule.md`](runs/check-rule.md) and [`runs/check.json`](runs/check.json) (status pending), committed before any 2021 data was read. `check.json` pins the sha256 of the code and `uv.lock`; the run marks it running first and refuses to start if any pin differs. It runs once; a crash leaves it running. The reference model's question reopens only if all three tests pass.
+<a href="docs/img/check_cumulative.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/check_cumulative.png"><img src="docs/img/check_cumulative.gif" alt="Running sum of the option book's monthly profit after costs, % of the forward price, January 2021 to October 2026, for selling every month and for the median rule on LSTM A and on the 20-day forecast; selling every month ends highest, LSTM A's rule second and the 20-day rule lowest, and every line drops on the options sold at the end of May 2024" width="720"></picture></a>
+
+The rule for this check was written down in [`runs/check-rule.md`](runs/check-rule.md) and [`runs/check.json`](runs/check.json) and committed before any 2021 data was read ([b269fe0](https://github.com/Dhirajdas18/lstm-volatility/commit/b269fe0), with every pinned file named in [b82748c](https://github.com/Dhirajdas18/lstm-volatility/commit/b82748c)). `check.json` holds the sha256 of the code and `uv.lock`; the run marked it running before reading 2021 data, and a second run refuses. The chosen model is LSTM A, from finding 5, never re-chosen. Its median rule (sell only when 30-day implied volatility divided by the forecast is above that ratio's median on every earlier day since 2016-01-04) is tested against the same rule on the 20-day forecast, on the same book as finding 5 at today's costs, over the 70 month-ends from 2021-01-29 to 2026-10-30 whose option settles by the last close. LSTM A is refitted each January from 2021 on all data to the end of the year before, with the same code and settings as finding 2; its 2016–2020 forecasts, which fill the median pool, are the cached fits of finding 5 (80 of 80 per year from the cache, 0 for 2021 on). The rule allowed a verdict only if the data reached the last month and the 2016–2020 pool reproduced finding 5: the history runs to 2026-12-01 and the fitted surface to 2026-11-25, past the last month-end 2026-10-30, and the pool's ratios and medians match finding 5 exactly. No implied-volatility day was left out of the pool and no month-end lacked a ratio. Three tests, fixed in advance, had to pass for the reference model's question to reopen. Paper only.
+
+- **Not adopted: the filter passed two of the three tests and failed the second.** Test 1, beat the 20-day rule: mean gap +0.0916% of the forward price a month, one-sided block-bootstrap p 0.0284, passed. Test 2, the rule's own Newey–West t at least 2: 1.90, failed. Test 3, worst running fall no deeper than 24 months of its mean profit: −2.47 against a limit of −2.98, passed. The reference model's question stays closed.
+- **With each trade charged the tax of its own day, all three tests pass; this sits beside the verdict and does not change it.** The rule fixed before the run uses today's rates. At the dated tax the gap is +0.0942 (p 0.0293), the rule's own t 2.15 and its worst fall −2.36; its mean is 0.1399 against 0.1240 at today's rates.
+- **Selling every month earned more than the filter.** Selling every month earned 0.1630% of the forward price a month (t 2.01), LSTM A's median rule 0.1240 (36 of 70 months sold, t 1.90) and the 20-day rule 0.0324 (31 months, t 0.58). LSTM A's rule minus the 20-day's is +0.0916 a month (paired t 1.985; ahead in 21 months, behind in 14, level in 35); minus selling every month it is −0.0390 (t −0.85; ahead in 9, behind in 25, level in 36). The reference rules earned 0.0776 (GJR-GARCH median, t 1.12) and 0.0748 ("above 1" on LSTM A, t 1.27).
+- **Every rule's worst month was the same.** All five rules sold the options of 2024-05-31 and lost 2.39% of the forward price on them; their worst running falls were −2.47 (selling every month, LSTM A's median rule and "above 1" on LSTM A), −2.54 (20-day) and −2.60 (GJR-GARCH).
+- **Buying in the cheap months lost again, and scaled implied volatility forecast best.** Buying and hedging in months below LSTM A's median lost 0.1099 a month (34 months, t −2.31). Forecast error on 1,433 days of 2021–2026 (QLIKE): scaled implied 0.1571, GJR-GARCH 0.2298, LSTM A 0.2666, 20-day 0.3001; Diebold–Mariano t against scaled implied is +2.55 for LSTM A, +2.44 for GJR-GARCH and +2.42 for the 20-day, so each scored significantly worse than implied.
 
 ## Quick start
 
 ```bash
 uv sync
-uv run lv report rivals         # topics: rivals, lstm-sim, lstm-a, lstm-debug, lstm-b, pricing, trade
+uv run lv report rivals         # topics: rivals, lstm-sim, lstm-a, lstm-debug, lstm-b, pricing, trade, check
 uv run lv report lstm-sim       # LSTM check on simulated returns: about 190 s
 uv run lv report lstm-a         # LSTM A walk-forward: about 410 s on a 12-core Mac, seconds once cached
 uv run lv report lstm-debug     # the training-setup check on simulated returns: the slowest report (several thousand fits)
 uv run lv report lstm-b         # LSTM B and its four drop-input refits: about 380 s, seconds once cached
 uv run lv report pricing        # option-pricing error of every forecast: about 5 s once cached
 uv run lv report trade          # filtered option books and the LSTM choice: about 5 s once cached
+uv run lv report check          # the once-only 2021-2026 check: it has run, so it now refuses
+uv run python scripts/check_chart.py   # finding 6's chart, from docs/data/check.json
 uv run python scripts/build_site.py
 uv run pytest
 ```
@@ -155,13 +165,14 @@ Every report except `lstm-debug` (simulated returns only) reads the lake, so set
 - `src/lv/pricing.py`: Black-76 prices at the SVI forward, the market's, a forecast's and the fair price from the volatility that followed, and the paired book errors.
 - `src/lv/book.py`: the month-by-month sell-and-hedge NIFTY option book with Indian costs (band delta hedge with futures), bought or sold, at today's or the dated tax.
 - `src/lv/trade.py`: the median filter, the per-rule and paired statistics, and the block bootstrap and three tests of the once-only check.
+- `src/lv/check.py`: the once-only guard: marks the check running and refuses a second run or any changed pinned file.
 - `src/lv/score.py`: QLIKE, the Newey–West t and the common-sample scoreboard.
 - `src/lv/testing.py`: a shared check that no forecast changes when data after its date changes.
 - `src/lv/reports.py`: one report per topic, printing every number the README quotes.
 - `src/lv/plots.py`: shared chart style, PNG and growth GIF writer.
 - `src/lv/site.py`: builds the lab page from code and the committed `docs/data`.
 - Conventions: every forecast is annualised volatility over the next 21 trading days, from data up to its date only; fits are yearly walk-forward with a 21-day purge.
-- Data: NSE lake and implied-vol-surface, read locally; 2021 onward is held back for the final check.
-- Charts: a growth GIF and a PNG per finding, plus an interactive chart in the lab.
+- Data: NSE lake and implied-vol-surface, read locally; 2021 onward was held back until the once-only check, which has run.
+- Charts: a growth GIF and a PNG per finding, plus an interactive chart in the lab; finding 6's are drawn by `scripts/check_chart.py`, since the check's report code is pinned.
 
 Research only, not investment advice. MIT licence.

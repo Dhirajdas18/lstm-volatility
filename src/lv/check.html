@@ -1,0 +1,19 @@
+<p class="note"><strong>$headline</strong></p>
+<div class="table-scroll"><table class="data compact">
+<caption>The three tests fixed before the run, on the $n month-ends from $first to $last, LSTM A’s median rule against the 20-day forecast’s. All three had to pass for the question to reopen. Profits are in % of the forward price per month at today’s costs. The dated-tax column charges each trade the tax in force on its own day; it is shown beside the verdict and is not part of it.</caption>
+<thead><tr><th scope="col"><span class="text">Test</span></th><th scope="col">Result</th><th scope="col">Measured</th><th scope="col">Needed</th><th scope="col">Dated tax (beside)</th></tr></thead>
+<tbody>$tests</tbody></table></div>
+<h3>Running profit of the option book, 2021–2026</h3>
+<p class="note">How to read it: the same book as the Option book section, run once on month-ends from $first to
+$last: each month sell a NIFTY at-the-money call and a put struck 5% below the forward and hedge them with NIFTY
+futures until expiry, after Indian costs at today’s rates. Profit is in % of the forward price; a month a rule sits
+out counts as 0. Each line adds the months up, so a line that climbs steadily is a rule that made money steadily.
+Tap a name in the legend to show or hide that rule. Hover for the month’s numbers.</p>
+<div id="c-check" class="sim-chart tall" role="img" aria-label="Running sum of the option book’s monthly profit after costs, % of the forward price, $first to $last, for selling every month and for the median rule on LSTM A and on the 20-day forecast"></div>
+<div class="table-scroll"><table class="data compact">
+<caption>Each rule on the same $n month-ends, in % of the forward price per month (months not sold count as 0). t is the Newey–West t of the monthly profit (1 lag). Worst fall is the deepest drop of the running sum from its earlier high. Rules marked reference were never eligible.</caption>
+<thead><tr><th scope="col"><span class="text">Rule</span></th><th scope="col">Months sold</th><th scope="col">Mean</th><th scope="col">t</th><th scope="col">Months positive</th><th scope="col">Worst month</th><th scope="col">Worst fall</th><th scope="col">Mean, dated tax</th></tr></thead>
+<tbody>$rows</tbody></table></div>
+<p class="note">$scores</p>
+<script id="lv-check" type="application/json">$data</script>
+<script>$js</script>
