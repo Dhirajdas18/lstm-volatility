@@ -7,3 +7,120 @@ from collections.abc import Callable
 from pathlib import Path
 
 REPORTS: dict[str, Callable[[Path], dict]] = {}
+
+
+DOCS = Path("docs/data")
+START, END = "2017-01-01", "2020-12-31"
+
+
+def report_rivals(out_dir: Path) -> dict:
+    """Topic 1: the five rival forecasts scored against the 21-day realised vol on 2017-2020."""
+    import json
+
+    import numpy as np
+    import pandas as pd
+
+    from lv import data, history, plots, rivals, score
+    from lv.targets import rv21, target_end
+
+    h = history.history()
+    fc = rivals.rivals()
+    # Not a rival for later topics: the same 30-day implied vol before the yearly scale factor.
+    fc["iv30_raw"] = rivals.iv30(data.svi()).reindex(fc.index)
+    y = rv21(h["r"])
+    sb = score.scoreboard(fc, y, START, END)
+    d = fc.loc[START:END].assign(y=y).dropna()
+    d = d[target_end(y.index).reindex(d.index) <= pd.Timestamp(END)]
+    raw = fc.loc[START:END]
+    fits = fc.attrs["fits"]
+    ok = target_end(y.index)
+    fit_mean = {yr: float(y[(ok < pd.Timestamp(yr, 1, 1)) & y.notna()].mean()) for yr in fits}
+    prev_mean = {yr: float(y[y.index.year == yr - 1].mean()) for yr in fits}
+    t = d["y"].mean()
+    loss = pd.DataFrame({c: score.qlike(d["y"] ** 2, d[c] ** 2) for c in fc.columns}, index=d.index)
+    by_year = loss.groupby(loss.index.year).mean()
+    by_year.index.name = "year"
+    crash = (loss.index >= "2020-02-15") & (loss.index <= "2020-05-01")
+    ex = loss[~crash].mean()
+
+    pct = lambda s: [round(100 * float(v), 2) for v in s]  # noqa: E731
+    DOCS.mkdir(parents=True, exist_ok=True)
+    (DOCS / "rivals.json").write_text(json.dumps({
+        "dates": [f"{x:%Y-%m-%d}" for x in d.index], "rv21": pct(d["y"]),
+        **{c: pct(d[c]) for c in fc.columns},
+        "score": {c: {k: (None if np.isnan(v) else round(float(v), 4)) for k, v in r.items()}
+                  for c, r in sb.iterrows()},
+        "qlike_by_year": {str(yr): {c: round(float(v), 4) for c, v in r.items()}
+                          for yr, r in by_year.iterrows()},
+    }), encoding="utf-8")
+
+    labels = {"rv20": "20-day", "har": "HAR", "gjr": "GJR-GARCH", "vix": "India VIX",
+              "iv30": "30-day implied", "iv30_raw": "Implied, unscaled"}
+    _plot_rivals(d, sb, labels, out_dir, plots)
+    return {
+        "common sample": f"{len(d)} days, {d.index[0]:%Y-%m-%d} to {d.index[-1]:%Y-%m-%d}",
+        "days dropped from 2017-20 (a rival or the target missing)": len(raw) - len(d),
+        "missing per rival 2017-20 (days)": raw.isna().sum().to_dict(),
+        "mean rv21": round(float(t), 4),
+        "rival mean / mean rv21": {c: round(float(d[c].mean() / t), 3) for c in fc.columns},
+        "scoreboard (qlike: lower is better; dm_t > 0: loses to iv30)": "\n"
+        + sb.round(4).to_string(),
+        "qlike by year (mean daily loss)": "\n" + by_year.round(4).to_string(),
+        f"qlike excluding {len(d) - int((~crash).sum())} days 2020-02-15..2020-05-01 "
+        f"(n {int((~crash).sum())})": "\n" + pd.DataFrame(
+            {"qlike": ex, "rel_to_rv20": ex / ex["rv20"]}).round(4).to_string(),
+        "k_vix by year": {yr: round(f["k_vix"], 3) for yr, f in fits.items()},
+        "k_iv by year": {yr: round(f["k_iv"], 3) for yr, f in fits.items()},
+        "fit rows (har, k_vix, k_iv) by year": {
+            yr: (f["har_n"], f["n_vix"], f["n_iv"]) for yr, f in fits.items()},
+        "mean rv21 on all fit rows by year": {yr: round(v, 4) for yr, v in fit_mean.items()},
+        "mean rv21 on the year before, by year": {yr: round(v, 4) for yr, v in prev_mean.items()},
+        "har coefficients (const, daily, weekly, monthly) by year": {
+            yr: [float(f"{b:.4g}") for b in f["har"]] for yr, f in fits.items()},
+        "har variance floor by year": {
+            yr: float(f"{f['har_floor']:.4g}") for yr, f in fits.items()},
+        "gjr params by year": {yr: {k: round(v, 4) for k, v in f["gjr"].items()}
+                               for yr, f in fits.items()},
+        "history": f"{h.index[0]:%Y-%m-%d} to {h.index[-1]:%Y-%m-%d}, {len(h)} days",
+        "yahoo vs lake 2013 overlap (open/close max |diff|)": (
+            f"{h.attrs['check']['common_days']} days, open {h.attrs['check']['open_max']:.2e}, "
+            f"close {h.attrs['check']['close_max']:.2e}, ok {h.attrs['check']['ok']}"),
+        "yahoo vs NSE files 2012-03..12 (open/close/high/low max |diff|)": (
+            f"{h.attrs['official']['common_days']} days, open "
+            f"{h.attrs['official']['open_max']:.2e}, close {h.attrs['official']['close_max']:.2e},"
+            f" high {h.attrs['official']['high_max']:.4%}, low {h.attrs['official']['low_max']:.4%}"
+            f"; days only NSE has: {h.attrs['official']['only_nse']}"),
+        "yahoo_ok (open+close used from 2008)": h.attrs["yahoo_ok"],
+        "yahoo_hl_ok (high/low used)": h.attrs["yahoo_hl_ok"],
+    }
+
+
+def _plot_rivals(d, sb, labels, out_dir, plots) -> None:
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    ax.plot(d.index, 100 * d["y"], color=plots.TEXT, lw=2.4, label="Realised, next 21 days")
+    cols = {"rv20": plots.SERIES[1], "har": plots.SERIES[3], "gjr": plots.SERIES[2],
+            "vix": plots.SERIES[6], "iv30": plots.SERIES[0], "iv30_raw": plots.MUTED}
+    for c, col in cols.items():
+        ax.plot(d.index, 100 * d[c], color=col, lw=1, label=labels[c],
+                ls="--" if c == "iv30_raw" else "-")
+    ax.set_ylabel("Volatility, % a year")
+    ax.set_title("What each forecast said against what NIFTY then did, 2017–2020")
+    ax.legend(ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.1))
+    plots.save(fig, out_dir, "rivals_time")
+
+    fig, ax = plt.subplots(figsize=(8, 3.4))
+    s = sb["rel_to_rv20"].sort_values(ascending=False)
+    cols = [plots.SERIES[2] if c == "gjr" else plots.MUTED for c in s.index]
+    ax.barh([labels[c] for c in s.index], s.values, color=cols)
+    ax.axvline(1, color=plots.TEXT_2, lw=1)
+    for i, v in enumerate(s.values):
+        ax.text(v + 0.01, i, f"{v:.2f}", va="center", fontsize=9, color=plots.TEXT)
+    ax.set_xlabel("Forecast error against the 20-day forecast's (1.00; lower is better)")
+    ax.set_title("GJR-GARCH is the least wrong, 2017–2020, the COVID crash included")
+    ax.grid(axis="y", visible=False)
+    plots.save(fig, out_dir, "rivals_score")
+
+
+REPORTS["rivals"] = report_rivals

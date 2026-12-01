@@ -5,6 +5,7 @@ Adapted from deep-hedging's dh/site.py. Sections are added as topics ship.
 """
 
 import datetime
+import json
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -22,7 +23,55 @@ ICON = (
 HERE = Path(__file__).parent
 PAGE = Template((HERE / "page.html").read_text(encoding="utf-8"))
 REPO = "https://github.com/Dhirajdas18/lstm-volatility"
-SECTIONS: list[tuple[str, str, Callable[[], str]]] = []
+RIVALS = Template((HERE / "rivals.html").read_text(encoding="utf-8"))
+RIVALSJS = (HERE / "rivals.js").read_text(encoding="utf-8")
+DATA = Path("docs/data")
+NAMES = {"rv20": "20-day", "har": "HAR", "gjr": "GJR-GARCH", "vix": "India VIX",
+         "iv30": "30-day implied", "iv30_raw": "Implied, unscaled"}
+
+
+def _load(name: str) -> dict | None:
+    f = DATA / f"{name}.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+
+
+def rivals_section() -> str:
+    d = _load("rivals")
+    if d is None:
+        return '<p class="note">The rival forecasts are being scored.</p>'
+    sc, yr = d["score"], d["qlike_by_year"]
+    best = min((c for c in sc if c != "iv30_raw"), key=lambda c: sc[c]["qlike"])
+    headline = (f"2017–2020 includes the COVID crash, and {NAMES[best]} had the smallest error "
+                f"({sc[best]['rel_to_rv20']:.2f} times the 20-day forecast’s); the scaled 30-day "
+                f"implied volatility came out at {sc['iv30']['rel_to_rv20']:.2f}.")
+    t = lambda v: "—" if v is None else f"{v:+.2f}"  # noqa: E731
+    rows = "".join(
+        f'<tr><th scope="row"><span class="text">{NAMES[c]}</span></th><td>{r["qlike"]:.3f}</td>'
+        f'<td>{r["rel_to_rv20"]:.2f}</td><td>{t(r["dm_t_vs_iv30"])}</td></tr>'
+        for c, r in sc.items())
+    years = list(yr)
+    yearrows = "".join(
+        f'<tr><th scope="row"><span class="text">{NAMES[c]}</span></th>'
+        + "".join(f"<td>{yr[y][c]:.3f}</td>" for y in years) + "</tr>" for c in sc)
+    opts = "".join(f'<option value="{c}"{" selected" if c == "gjr" else ""}>{NAMES[c]}</option>'
+                   for c in sc)
+    keys = ("dates", "rv21", *sc)
+    return RIVALS.substitute(
+        headline=headline, opts=opts, rows=rows, n=f"{sc['rv20']['n']:,.0f}", yearrows=yearrows,
+        yearhead="".join(f'<th scope="col">{y}</th>' for y in years),
+        data=json.dumps({k: d[k] for k in keys}), js=RIVALSJS)
+
+
+def method_section() -> str:
+    return (HERE / "method.html").read_text(encoding="utf-8")
+
+
+SECTIONS: list[tuple[str, str, Callable[[], str]]] = [
+    ("Rival forecasts",
+     "Five classic forecasts of NIFTY’s next 21 days of volatility, scored on 2017–2020. "
+     "Research only, not investment advice.", rivals_section),
+    ("Method and caveats", "What the lab assumes, and what it leaves out.", method_section),
+]
 
 
 def _slug(title: str) -> str:

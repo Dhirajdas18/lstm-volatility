@@ -1,0 +1,15 @@
+<ul class="plain">
+<li>Every forecast is volatility over the next 21 trading days, from data up to its date only. Models are
+refitted each January on data up to the year before, with the last 21 days left out so no fit sees its
+own forecast year. NIFTY’s history runs from 2008: Yahoo’s opens and closes matched NSE’s own files to
+about 1e-8 (highs and lows did not on one day, so they are not used).</li>
+<li>The India VIX and 30-day implied forecasts are multiplied by a yearly scale factor fitted on earlier
+years (0.86 to 0.95). It was fitted in calm years, so in 2020 it pulled both forecasts down just as
+volatility jumped; “Implied, unscaled” shows the implied volatility without it and is not used later.</li>
+<li>This 2017–2020 ranking differs from the 2021–2026 one in
+<a href="https://github.com/Dhirajdas18/implied-vol-surface">implied-vol-surface</a>, where implied
+volatility won. The window here holds a crash and the scale factors came from calm years; the ranking
+depends on the window.</li>
+<li>Days without an implied-volatility reading (38 of them) are dropped for every forecast, so all are
+scored on the same days. Research only, not investment advice.</li>
+</ul>

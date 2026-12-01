@@ -1,0 +1,20 @@
+<h3>What each forecast said against what NIFTY then did</h3>
+<p class="note">How to read it: the dark line is how jumpy NIFTY actually was over the 21 trading days after
+each date (volatility, in % a year; 15 means a typical year-long swing of about 15%). The coloured line is
+what the picked forecast said on that date, before those days happened. A good forecast hugs the dark
+line. Pick a forecast to compare. Hover for the day’s numbers.</p>
+<p class="note"><strong>$headline</strong></p>
+<div class="calc"><div class="calc-controls">
+<label>Forecast <select id="rv-pick">$opts</select></label>
+</div></div>
+<div id="c-rivals" class="sim-chart tall" role="img" aria-label="NIFTY’s realised volatility over the next 21 days against the picked forecast, 2017 to 2020"></div>
+<div class="table-scroll"><table class="data compact">
+<caption>Forecast error on the $n days where every forecast and the realised value exist. Error is QLIKE (lower is better), also shown against the 20-day forecast’s. A positive t means the forecast loses to the scaled 30-day implied volatility; |t| above 2 would be a clear difference.</caption>
+<thead><tr><th scope="col"><span class="text">Forecast</span></th><th scope="col">Error</th><th scope="col">Against 20-day</th><th scope="col">t against implied</th></tr></thead>
+<tbody>$rows</tbody></table></div>
+<div class="table-scroll"><table class="data compact">
+<caption>The same error by year. 2020 holds the COVID crash.</caption>
+<thead><tr><th scope="col"><span class="text">Forecast</span></th>$yearhead</tr></thead>
+<tbody>$yearrows</tbody></table></div>
+<script id="lv-rivals" type="application/json">$data</script>
+<script>$js</script>
