@@ -25,10 +25,10 @@ def nw_t(x, lags: int = 21) -> float:
     return m / np.sqrt(v / n) if v > 0 else float("nan")
 
 
-def scoreboard(fc: pd.DataFrame, target: pd.Series, start, end) -> pd.DataFrame:
+def scoreboard(fc: pd.DataFrame, target: pd.Series, start, end, vs: str = "iv30") -> pd.DataFrame:
     """Per rival on the days in [start, end] where the target and every rival are present:
     n, mean QLIKE, QLIKE relative to rv20, and the Newey-West t (21 lags) of the daily loss minus
-    iv30's (positive: the rival loses more than iv30)."""
+    the `vs` column's (positive: the rival loses more than `vs`)."""
     df = fc.loc[pd.Timestamp(start) : pd.Timestamp(end)].assign(y=target).dropna()
     df = df[target_end(target.index).reindex(df.index) <= pd.Timestamp(end)]  # window inside end
     loss = pd.DataFrame({c: qlike(df["y"] ** 2, df[c] ** 2) for c in fc.columns}, index=df.index)
@@ -37,5 +37,5 @@ def scoreboard(fc: pd.DataFrame, target: pd.Series, start, end) -> pd.DataFrame:
         "n": len(df),
         "qlike": q,
         "rel_to_rv20": q / q["rv20"],
-        "dm_t_vs_iv30": [nw_t(loss[c] - loss["iv30"]) for c in fc.columns],
+        f"dm_t_vs_{vs}": [nw_t(loss[c] - loss[vs]) for c in fc.columns],
     })

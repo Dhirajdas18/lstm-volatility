@@ -49,3 +49,10 @@ def test_window_end_respected():
     fc, y = _fc()
     sb = scoreboard(fc, y, "2017-01-01", fc.index[30])  # target ends 21 days on: t <= 9
     assert (sb["n"] == 10).all()
+
+
+def test_scoreboard_vs_other_baseline():
+    fc, y = _fc()
+    sb = scoreboard(fc, y, "2017-01-01", "2020-12-31", vs="gjr")
+    assert list(sb.columns) == ["n", "qlike", "rel_to_rv20", "dm_t_vs_gjr"]
+    assert np.isnan(sb.loc["gjr", "dm_t_vs_gjr"]) and sb.loc["iv30", "dm_t_vs_gjr"] < 0
