@@ -15,6 +15,13 @@ forward and expiry. The market price is that surface’s implied volatility at t
 forecasts use one flat volatility for both options, so skew, which the market charges for, counts against the market's price, because the fair price is one flat volatility too;
 the 21-day forecast is used unchanged for expiries of 20 to 45 days; and the fair price uses the volatility
 NIFTY really had until expiry, so it is itself one noisy draw per option (44 months, 88 options).</li>
+<li>The option book is on paper: the fitted surface’s prices stand in for quotes, every sale fills at that
+price less a half-spread of 0.5 index points, and costs are today’s Indian rates (a column with the tax in force on each
+date is shown beside). The 2017–2020 months were already scored by the earlier
+<a href="https://github.com/Dhirajdas18/delta-hedging-simulator">delta-hedging-simulator</a> and
+<a href="https://github.com/Dhirajdas18/deep-hedging">deep-hedging</a> books; only the new filter rules face
+them, and nothing is fitted on them. The rule for choosing between LSTM A and LSTM B was fixed before any result. The
+three-test rehearsal on these months is not the verdict: that runs once, on 2021–2026.</li>
 <li>Days without an implied-volatility reading (38 of them) are dropped for every forecast, so all are
 scored on the same days. Research only, not investment advice.</li>
 </ul>

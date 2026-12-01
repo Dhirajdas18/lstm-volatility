@@ -16,7 +16,7 @@ one day (2012-05-31) was off by 0.5% against NSE; only derived results are commi
 - [x] LSTM forecaster from price history only, fitted yearly walk-forward
 - [x] LSTM with option-market inputs (India VIX, implied volatility)
 - [x] Forecast error measured as a Black–Scholes option-pricing error
-- [ ] Trading implied versus forecast volatility, and choosing the model
+- [x] Trading implied versus forecast volatility, and choosing the model
 - [ ] The final check on 2021–2026, run once
 - [ ] Verdict
 
@@ -108,16 +108,31 @@ Each month-end from 2017 to 2020 an at-the-money call (struck at the forward) an
 - **Every forecast priced the put cheaper than the market, and most priced the call cheaper.** Mean forecast minus market on the put leg runs from −0.048 (HAR) to −0.321 (LSTM B); on the call, GJR-GARCH is +0.149 and HAR +0.313 dearer, the rest −0.004 to −0.151 cheaper.
 - **February 2020 is the largest gap on the monthly chart.** Options sold on 2020-02-28 had a fair price of 15.55% of the forward price, against the market's 3.22%, GJR-GARCH's 4.12%, scaled implied's 2.71% and LSTM A's 2.76%. With two months dropped (2020-02-28 and 2020-03-31; 42 left) the book difference against the market is −0.149 (t −3.93) for scaled implied, −0.036 (t −0.37) for GJR-GARCH and −0.051 (t −0.52) for LSTM A; the other tables here include those months.
 
+### 5. Selling options only when they were dear against LSTM A's forecast earned more than against LSTM B's, so LSTM A was chosen; the gap is not significant, and the same rule on the 20-day forecast did as well
+
+<a href="docs/img/trade_cumulative.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/trade_cumulative.png"><img src="docs/img/trade_cumulative.gif" alt="Running sum of the option book's monthly profit after costs, % of the forward price, January 2017 to November 2020, for selling every month and for the median rule on the 20-day forecast, LSTM A and LSTM B; every line except the 20-day rule's falls sharply on the options sold at the end of February 2020" width="720"></picture></a>
+
+<a href="docs/img/trade_ratio.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/trade_ratio.png"><img src="docs/img/trade_ratio.gif" alt="30-day implied volatility divided by LSTM A's forecast at each month-end, 2017 to 2020, against its median so far (near 0.9), with the 26 months the rule sold marked; the ratio peaks near 2.2 at the end of March 2020" width="720"></picture></a>
+
+Each month-end from January 2017 to November 2020 (47 months), the book sells the NIFTY monthly expiry 20 to 45 days out: an at-the-money call and a put struck 5% below the forward, at the fitted surface's implied volatility, 10 lots of 65. Each option is hedged with NIFTY futures at its Black-76 delta, traded only when the delta has moved more than 0.03 (call) or 0.01 (put) from the amount held, until settlement. Profit is after Indian costs at today's rates (securities transaction tax, exchange and SEBI fees, stamp duty, GST, Rs 20 brokerage per order, and a half-spread of 0.5 index points on each option), in % of the forward price, call and put added. This is the book of [delta-hedging-simulator](https://github.com/Dhirajdas18/delta-hedging-simulator) and [deep-hedging](https://github.com/Dhirajdas18/deep-hedging): with NIFTY's raw daily close, Diwali Muhurat sessions kept, it matches the earlier simulator's book exactly on all 47 months, which is why this book, unlike findings 1 to 4, keeps those sessions. The December 2020 option settles in 2021 and is dropped. Those repos already scored these months, so only a new rule faces them, and nothing is fitted on them. The **median rule** for a forecast sells in a month only if the 30-day at-the-money implied volatility (unscaled) divided by that day's forecast is above the median of the same ratio on every earlier trading day since 2016-01-04; a month not sold counts as 0, so every rule is scored on the same 47 months. Implied volatility has no reading on 55 days since 2016, which carry the last known value forward. The rule for choosing between LSTM A and LSTM B was fixed before any result: the higher mean profit of its median rule, with a tie (0.01% or less) going to the lower forecast error of finding 3. Rules on GJR-GARCH, "sell if the ratio is above 1", and the earlier simulator's own rule (sell if the call's implied volatility is above the last 20 days' volatility) are shown for reference only. Differences between two rules are paired by month with a Newey–West t (1 lag). Finally, the three tests the once-only check on 2021–2026 will apply are rehearsed here, on the same months the choice used, so that code has run before; this rehearsal is not the verdict. Paper only.
+
+- **LSTM A was chosen, by a gap that is not significant.** Its median rule earned 0.1844% of the forward price a month on average, LSTM B's 0.1122%; the difference of 0.0723 has a t of 0.99, and A was ahead in 6 of the 47 months. A sold in 26 months, B in 36, the 20-day rule in 31. Selling every month earned 0.1555 (t 1.22).
+- **The chosen rule did no better than the same rule on the 20-day forecast, and the rehearsal failed two of its three tests.** The 20-day rule earned 0.1871 (t 3.13), and LSTM A's minus it is −0.0027 a month (t −0.03). Test 1, beat the 20-day rule: block-bootstrap p 0.51, failed. Test 2, the rule's own t at least 2: 1.82, failed. Test 3, its worst running fall no deeper than 24 months of its mean profit: fall −4.25, passed. Against selling every month, LSTM A's rule is +0.0289 (t 0.39).
+- **Two reference rules scored higher than the chosen one; they were never eligible.** The median rule on GJR-GARCH earned 0.2233 (t 3.69) and "sell if implied is above LSTM B's forecast" 0.2665 (t 3.20). The choice was fixed before looking to LSTM A or LSTM B under the median rule, so these are reported, not chosen. The earlier simulator's rule earned 0.1148 (t 1.02).
+- **The rules that sold in February 2020 carry the same worst month.** Selling every month, the LSTM A and LSTM B median rules, "above 1" on LSTM A and the earlier simulator's rule all lost 4.10% of the forward price on the options sold on 2020-02-28. The 20-day and GJR-GARCH median rules sat that month out; their worst month was −0.82 (2018-09-28), and their worst running falls −1.33 and −1.15, against −4.25 for LSTM A's rule, −6.97 for LSTM B's and −6.52 for selling every month.
+- **Buying the same options in the cheap months lost money, and the tax in force at the time was lower.** Buying and hedging in months below the median lost 0.0463 a month on LSTM A's signal (21 months, t −0.65) and 0.0790 on LSTM B's (11 months, t −2.67). With the securities transaction tax in force on each sale date instead of today's, the means are higher: 0.2066 for LSTM A's rule, 0.1432 for B's, 0.2105 for the 20-day's and 0.1935 for selling every month; the choice uses today's rates.
+
 ## Quick start
 
 ```bash
 uv sync
-uv run lv report rivals         # topics: rivals, lstm-sim, lstm-a, lstm-debug, lstm-b, pricing
+uv run lv report rivals         # topics: rivals, lstm-sim, lstm-a, lstm-debug, lstm-b, pricing, trade
 uv run lv report lstm-sim       # LSTM check on simulated returns: about 190 s
 uv run lv report lstm-a         # LSTM A walk-forward: about 410 s on a 12-core Mac, seconds once cached
 uv run lv report lstm-debug     # the training-setup check on simulated returns: the slowest report (several thousand fits)
 uv run lv report lstm-b         # LSTM B and its four drop-input refits: about 380 s, seconds once cached
 uv run lv report pricing        # option-pricing error of every forecast: about 5 s once cached
+uv run lv report trade          # filtered option books and the LSTM choice: about 5 s once cached
 uv run python scripts/build_site.py
 uv run pytest
 ```
@@ -134,6 +149,8 @@ Every report except `lstm-debug` (simulated returns only) reads the lake, so set
 - `src/lv/rivals.py`: the five yearly walk-forward forecasts (20-day, HAR, GJR-GARCH, India VIX, 30-day implied).
 - `src/lv/lstm.py`: LSTM A and B: B's option inputs carried forward over gaps, windows, train-only scaler, purged early-stopping split, seeded training, and the yearly walk-forward over sizes and starts with an on-disk cache.
 - `src/lv/pricing.py`: Black-76 prices at the SVI forward, the market's, a forecast's and the fair price from the volatility that followed, and the paired book errors.
+- `src/lv/book.py`: the month-by-month sell-and-hedge NIFTY option book with Indian costs (band delta hedge with futures), bought or sold, at today's or the dated tax.
+- `src/lv/trade.py`: the median filter, the per-rule and paired statistics, and the block bootstrap and three tests of the once-only check.
 - `src/lv/score.py`: QLIKE, the Newey–West t and the common-sample scoreboard.
 - `src/lv/testing.py`: a shared check that no forecast changes when data after its date changes.
 - `src/lv/reports.py`: one report per topic, printing every number the README quotes.

@@ -1,0 +1,25 @@
+<h3>Running profit of the option book under each rule</h3>
+<p class="note">How to read it: each month-end from January 2017 to November 2020 the book sells a NIFTY at-the-money
+call and a put struck 5% below the forward (20 to 45 days to expiry) and hedges them with NIFTY futures until
+expiry, after Indian costs. Profit is the month’s result in % of the forward price, call and put added. A rule
+decides in which months to sell; a month it sits out counts as 0. Each line adds the months up, so a line that
+climbs steadily is a rule that made money steadily. Tap a name in the legend to show or hide that rule. Hover for
+the month’s numbers.</p>
+<p class="note"><strong>$headline</strong></p>
+<div id="c-trade" class="sim-chart tall" role="img" aria-label="Running sum of the option book’s monthly profit after costs, % of the forward price, January 2017 to November 2020, for selling every month and for the median rule on LSTM A, LSTM B and the 20-day forecast"></div>
+<div class="table-scroll"><table class="data compact">
+<caption>Each rule on the same $n month-ends, in % of the forward price per month (months not sold count as 0). t is the Newey–West t of the monthly profit (1 lag); 2 or more would be a clear profit. Worst fall is the deepest drop of the running sum from its earlier high. Dated tax is the mean with the securities transaction tax in force on each sale date instead of today’s. The median rule sells when implied volatility divided by the forecast is above the median of all earlier daily values since January 2016. Rules marked reference were never eligible for the choice.</caption>
+<thead><tr><th scope="col"><span class="text">Rule</span></th><th scope="col">Months sold</th><th scope="col">Mean</th><th scope="col">t</th><th scope="col">Months positive</th><th scope="col">Worst month</th><th scope="col">Worst fall</th><th scope="col">Mean, dated tax</th></tr></thead>
+<tbody>$rows</tbody></table></div>
+<h3>When the filter sold</h3>
+<p class="note">How to read it: the coloured line is the 30-day implied volatility (what the option market charged) divided
+by the picked forecast, at each month-end. Above 1, options were dearer than the forecast said they should be.
+The dashed line is the median of that ratio over every earlier day since January 2016. The median rule sells only
+in months where the line is above the dashed line (dots). Hover for the month’s ratio, median, decision and
+profit.</p>
+<div class="calc"><div class="calc-controls">
+<label>Forecast <select id="tr-pick">$opts</select></label>
+</div></div>
+<div id="c-trade-ratio" class="sim-chart" role="img" aria-label="Implied volatility divided by the picked forecast at each month-end, 2017 to 2020, against its median so far, with the months the median rule sold marked"></div>
+<script id="lv-trade" type="application/json">$data</script>
+<script>$js</script>

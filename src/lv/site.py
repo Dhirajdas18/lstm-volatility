@@ -32,6 +32,14 @@ LSTMB = Template((HERE / "lstm_b.html").read_text(encoding="utf-8"))
 LSTMBJS = (HERE / "lstm_b.js").read_text(encoding="utf-8")
 PRICING = Template((HERE / "pricing.html").read_text(encoding="utf-8"))
 PRICINGJS = (HERE / "pricing.js").read_text(encoding="utf-8")
+TRADE = Template((HERE / "trade.html").read_text(encoding="utf-8"))
+TRADEJS = (HERE / "trade.js").read_text(encoding="utf-8")
+RULES = {"every": "Sell every month", "med_lstm_a": "Median rule, LSTM A",
+         "med_lstm_b": "Median rule, LSTM B", "med_rv20": "Median rule, 20-day",
+         "med_gjr": "Median rule, GJR-GARCH (reference)",
+         "simple_lstm_a": "Above 1, LSTM A (reference)",
+         "simple_lstm_b": "Above 1, LSTM B (reference)",
+         "dhs07": "Earlier simulator’s rule (reference)"}
 DATA = Path("docs/data")
 NAMES = LABELS
 PICK = ' class="pick"'
@@ -193,6 +201,36 @@ def pricing_section() -> str:
         mkt=f"{mk['mean_e']:.3f}", data=json.dumps({k: d["series"][k] for k in keys}), js=PRICINGJS)
 
 
+def trade_section() -> str:
+    d = _load("trade")
+    if d is None:
+        return '<p class="note">The option book is being run.</p>'
+    ru, ch, re_, pa = d["rules"], d["choice"], d["rehearsal"], d["paired"]
+    c = d["chosen"]
+    ok = lambda b: "passed" if b else "failed"  # noqa: E731
+    headline = (
+        f"Chosen before the final check: {NAMES[c]}, by after-cost profit of its median rule "
+        f"({ch['mean_a']:.4f}% of the forward price a month for LSTM A against {ch['mean_b']:.4f}% "
+        f"for LSTM B; the gap’s t is {pa['a_minus_b']['t']:.2f}, not significant). "
+        f"Months sold of {d['n_months']}: LSTM A {ru['med_lstm_a']['traded']}, LSTM B "
+        f"{ru['med_lstm_b']['traded']}, 20-day {ru['med_rv20']['traded']}. A rehearsal of the "
+        f"final check’s three tests on these same months (not the verdict): beat the 20-day "
+        f"rule ({re_['diff_mean']:+.4f}, bootstrap p {re_['p']:.2f}) {ok(re_['p_pass'])}; own t "
+        f"of 2 or more ({re_['t']:.2f}) {ok(re_['t_pass'])}; worst fall no deeper "
+        f"than 24 months of its mean profit ({re_['fall']:.2f}) {ok(re_['fall_pass'])}.")
+    rows = "".join(
+        f'<tr{PICK if k == "med_" + c else ""}><th scope="row"><span class="text">{RULES[k]}'
+        f'</span></th><td>{r["traded"]}</td><td>{r["mean"]:+.4f}</td><td>{r["t"]:+.2f}</td>'
+        f'<td>{round(r["pos"] * r["n"])}</td><td>{r["worst"]:+.2f}</td><td>{r["fall"]:+.2f}</td>'
+        f'<td>{r["mean_dated"]:+.4f}</td></tr>' for k, r in ru.items())
+    fs = d["series"]["ratio"]
+    opts = "".join(f'<option value="{f}"{" selected" if f == c else ""}>{NAMES[f]}</option>'
+                   for f in fs)
+    data = {**d["series"], "names": RULES, "chosen": c}
+    return TRADE.substitute(headline=headline, rows=rows, n=d["n_months"], opts=opts,
+                            data=json.dumps(data), js=TRADEJS)
+
+
 def method_section() -> str:
     return (HERE / "method.html").read_text(encoding="utf-8")
 
@@ -211,6 +249,10 @@ SECTIONS: list[tuple[str, str, Callable[[], str]]] = [
      "What each forecast’s volatility would have charged for a NIFTY at-the-money call and a "
      "put struck 5% below the forward, against the market’s price and the fair price, "
      "month-ends 2017–2020.", pricing_section),
+    ("Option book",
+     "A NIFTY call and put sold and hedged each month-end of 2017–2020, sold only in months "
+     "when implied volatility was rich against a forecast, and the choice between LSTM A and "
+     "LSTM B by after-cost profit. Paper only.", trade_section),
     ("Method and caveats", "What the lab assumes, and what it leaves out.", method_section),
 ]
 
