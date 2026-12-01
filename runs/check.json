@@ -1,5 +1,5 @@
 {
-  "status": "pending",
+  "status": "done",
   "fixed": "2026-12-02, before the first run of `lv report check`",
   "chosen": "lstm_a",
   "chosen_source": "docs/data/trade.json (never re-derived)",
@@ -45,5 +45,32 @@
     "src/lv/targets.py": "c0ea3d6c10a3aaf23839d032416f47f844a15073fb550b0db1d2399222b82bc9",
     "src/lv/trade.py": "f073f647883a9190db9ced32914e117f219192fed752388530498c9c8e9c6aef",
     "uv.lock": "6ac94e3e4d31edd02d9b15d421d0daf4ae41d0225b402aa72411ee7ea7e1d89b"
+  },
+  "results": {
+    "verdict": {
+      "diff_mean": 0.0916,
+      "p": 0.0284,
+      "p_pass": true,
+      "t": 1.9044,
+      "t_pass": false,
+      "fall": -2.4663,
+      "fall_pass": true,
+      "limit": 2.9768,
+      "reopens": false
+    },
+    "verdict_dated": {
+      "diff_mean": 0.0942,
+      "p": 0.0293,
+      "p_pass": true,
+      "t": 2.1476,
+      "t_pass": true,
+      "fall": -2.3572,
+      "fall_pass": true
+    },
+    "months": [
+      "2021-01-29",
+      "2026-10-30"
+    ],
+    "n_months": 70
   }
 }
