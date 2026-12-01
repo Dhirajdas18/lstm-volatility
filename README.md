@@ -15,7 +15,7 @@ one day (2012-05-31) was off by 0.5% against NSE; only derived results are commi
 - [x] NIFTY history, the 21-day volatility target, and the five rival forecasts scored on 2017–2020
 - [x] LSTM forecaster from price history only, fitted yearly walk-forward
 - [x] LSTM with option-market inputs (India VIX, implied volatility)
-- [ ] Forecast error measured as a Black–Scholes option-pricing error
+- [x] Forecast error measured as a Black–Scholes option-pricing error
 - [ ] Trading implied versus forecast volatility, and choosing the model
 - [ ] The final check on 2021–2026, run once
 - [ ] Verdict
@@ -94,15 +94,30 @@ implied carry no information), with a Newey–West t (21 lags).
 - **2017 and the crash cost the most.** Error by year, LSTM B against GJR: 2017 0.529 against 0.284, 2018 0.166 against 0.193, 2019 0.180 against 0.143, 2020 2.475 against 1.036; 2018 is the one year B beat both GJR and LSTM A (0.219). Its 2017 forecasts stayed between 16.29% and 16.58% a year, 1.82 times realised on average; in the 2017 fit, trained on 328 days of 2015–16, the median start kept its weights from the first pass. In 2020 its forecasts averaged 0.56 times realised and peaked at 21.6% a year, against a realised peak of 88.4%. Without 2020-02-15 to 2020-05-01 (48 days) its QLIKE is 0.302, 1.14 times the 20-day's, against GJR 0.222.
 - **B trained on far fewer days than A.** Training rows for 2017 to 2020 were 328, 486, 722 and 877, against 1,656 to 2,245 for LSTM A. The chosen size was 8 memory units reading 20 days in 2017 and 2019, and 16 reading 60 in 2018 and 2020. None of the 80 runs of the chosen sizes hit the 200-pass cap (4 of all 320 runs did); the median kept pass was 1, 53, 30.5 and 57.5 for 2017 to 2020.
 
+### 4. Priced into NIFTY options, scaled implied volatility and India VIX came closer to the fair price than the market's own; GJR-GARCH and LSTM A did not differ from it
+
+<a href="docs/img/pricing_error.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/pricing_error.png"><img src="docs/img/pricing_error.gif" alt="Average miss against the fair price, call plus put, in % of the forward price, 2017 to 2020: India VIX 0.855, 30-day implied 0.868, implied unscaled 0.911, LSTM A 0.959, GJR-GARCH 1.068, 20-day 1.081, LSTM B 1.129, HAR 1.198; the market price's miss is 1.024" width="720"></picture></a>
+
+<a href="docs/img/pricing_months.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/pricing_months.png"><img src="docs/img/pricing_months.gif" alt="Monthly call plus put price minus the fair price, % of the forward price, 2017 to 2020, for the market, GJR-GARCH, 30-day implied and LSTM A; all four fall to between −11 and −13 in February 2020, when the fair price (15.55) was far above every price" width="720"></picture></a>
+
+Each month-end from 2017 to 2020 an at-the-money call and put are priced with Black-76 (the option formula built on the forward price) at the SVI-fitted forward and expiry of that day, 20 to 45 days out, in % of the forward price so months compare. The **market price** uses the SVI implied volatility at the strike: the fitted surface stands in for the market, not a raw quote. The **forecast price** uses one flat volatility, the forecast made that day, for both options; a flat volatility ignores skew, which the market charges for, and the 21-day forecast is used unchanged for these 20 to 45-day expiries. The **fair price** uses the volatility NIFTY really had until expiry: the square root of the sum of squared daily returns after the sale day up to the settle day, divided by the option's life in calendar years (no 252 factor). Error per month is the call's plus the put's absolute gap to the fair price; each forecast's error minus the market's is tested with a Newey–West t (1 lag). Of 47 month-ends that settle before 2021, 44 (88 options) have every lead forecast and the market volatility; 2017-07-31, 2018-04-30 and 2018-12-31 lack the 30-day implied volatility and are dropped. All forecasts are the walk-forward ones of findings 1 to 3. Check before the results: unscaled implied volatility reads the same surface at 30 days, so on the at-the-money call its price should sit near the market's: the median gap was 0.008% of the forward price (limit 0.15), a pass.
+
+- **Scaled implied volatility and VIX priced closer to the fair price than the market did.** Average miss 0.868% of the forward price for 30-day implied and 0.855% for India VIX, against 1.024% for the market: differences −0.156 (t −4.24, closer in 34 of 44 months) and −0.169 (t −3.67, 35 of 44). Unscaled implied, shown for reference, 0.911 (−0.113, t −5.36, 36 of 44).
+- **GJR-GARCH and LSTM A did not differ significantly from the market.** GJR-GARCH missed by 1.068 (+0.044, t +0.31, closer in 21 of 44 months) and LSTM A by 0.959 (−0.064, t −0.68, 21 of 44). The 20-day forecast 1.081 (+0.058, t +0.31, 25), HAR 1.198 (+0.175, t +1.58, 15) and LSTM B 1.129 (+0.105, t +0.74, 20) also have |t| under 2.
+- **The market charged above the fair price on average.** Mean market price minus fair price: +0.113% for the call and +0.155% for the put.
+- **Every forecast priced the put cheaper than the market, and most priced the call cheaper.** Mean forecast minus market on the put leg runs from −0.048 (HAR) to −0.321 (LSTM B); on the call, GJR-GARCH is +0.149 and HAR +0.313 dearer, the rest −0.004 to −0.151 cheaper.
+- **One month, February 2020, dominates the monthly chart.** Options sold on 2020-02-28 had a fair price of 15.55% of the forward price, against the market's 3.22%, GJR-GARCH's 4.12%, scaled implied's 2.71% and LSTM A's 2.76%; the mean errors above include that month.
+
 ## Quick start
 
 ```bash
 uv sync
-uv run lv report rivals         # topics: rivals, lstm-sim, lstm-a, lstm-debug, lstm-b
+uv run lv report rivals         # topics: rivals, lstm-sim, lstm-a, lstm-debug, lstm-b, pricing
 uv run lv report lstm-sim       # LSTM check on simulated returns: about 190 s
 uv run lv report lstm-a         # LSTM A walk-forward: about 410 s on a 12-core Mac, seconds once cached
 uv run lv report lstm-debug     # the training-setup check on simulated returns: the slowest report (several thousand fits)
 uv run lv report lstm-b         # LSTM B and its four drop-input refits: about 380 s, seconds once cached
+uv run lv report pricing        # option-pricing error of every forecast: about 5 s once cached
 uv run python scripts/build_site.py
 uv run pytest
 ```
@@ -118,6 +133,7 @@ Every report except `lstm-debug` (simulated returns only) reads the lake, so set
 - `src/lv/targets.py`: the 21-day realised-volatility target and its window end.
 - `src/lv/rivals.py`: the five yearly walk-forward forecasts (20-day, HAR, GJR-GARCH, India VIX, 30-day implied).
 - `src/lv/lstm.py`: LSTM A and B: B's option inputs carried forward over gaps, windows, train-only scaler, purged early-stopping split, seeded training, and the yearly walk-forward over sizes and starts with an on-disk cache.
+- `src/lv/pricing.py`: Black-76 prices at the SVI forward, the market's, a forecast's and the fair price from the volatility that followed, and the paired book errors.
 - `src/lv/score.py`: QLIKE, the Newey–West t and the common-sample scoreboard.
 - `src/lv/testing.py`: a shared check that no forecast changes when data after its date changes.
 - `src/lv/reports.py`: one report per topic, printing every number the README quotes.

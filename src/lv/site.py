@@ -30,6 +30,8 @@ LSTMA = Template((HERE / "lstm_a.html").read_text(encoding="utf-8"))
 LSTMAJS = (HERE / "lstm_a.js").read_text(encoding="utf-8")
 LSTMB = Template((HERE / "lstm_b.html").read_text(encoding="utf-8"))
 LSTMBJS = (HERE / "lstm_b.js").read_text(encoding="utf-8")
+PRICING = Template((HERE / "pricing.html").read_text(encoding="utf-8"))
+PRICINGJS = (HERE / "pricing.js").read_text(encoding="utf-8")
 DATA = Path("docs/data")
 NAMES = LABELS
 PICK = ' class="pick"'
@@ -160,6 +162,30 @@ def lstm_b_section() -> str:
         data=json.dumps({k: d[k] for k in keys}), js=LSTMBJS)
 
 
+def pricing_section() -> str:
+    d = _load("pricing")
+    if d is None:
+        return '<p class="note">The option-pricing error is being measured.</p>'
+    tb, mk = d["table"], d["market"]
+    lead = ("gjr", "iv30", "lstm_a")
+    each = ", ".join(
+        f"{NAMES[c]} {tb[c]['mean_e']:.3f}% (t {tb[c]['t_vs_mkt']:+.2f}, closer than the market "
+        f"in {tb[c]['months_better']} of {d['n_months']} months)" for c in lead)
+    headline = (f"The market’s call plus put missed the fair price by {mk['mean_e']:.3f}% of the "
+                f"forward price on average; {each}.")
+    rows = "".join(
+        f'<tr><th scope="row"><span class="text">{NAMES[c]}</span></th><td>{r["mean_e"]:.3f}</td>'
+        f'<td>{r["mean_diff_vs_mkt"]:+.3f}</td><td>{r["t_vs_mkt"]:+.2f}</td>'
+        f'<td>{r["months_better"]} of {d["n_months"]}</td><td>{r["mean_gap_mkt_call"]:+.3f}</td>'
+        f'<td>{r["mean_gap_mkt_put"]:+.3f}</td></tr>' for c, r in tb.items())
+    opts = "".join(f'<option value="{c}"{" selected" if c == "iv30" else ""}>{NAMES[c]}</option>'
+                   for c in lead)
+    keys = ("months", "market", "fair", *lead)
+    return PRICING.substitute(
+        headline=headline, opts=opts, rows=rows, n=d["n_months"], opts_n=d["n_options"],
+        mkt=f"{mk['mean_e']:.3f}", data=json.dumps({k: d["series"][k] for k in keys}), js=PRICINGJS)
+
+
 def method_section() -> str:
     return (HERE / "method.html").read_text(encoding="utf-8")
 
@@ -174,6 +200,9 @@ SECTIONS: list[tuple[str, str, Callable[[], str]]] = [
     ("LSTM B",
      "LSTM A plus three option-market inputs (India VIX, 30-day implied volatility and skew), "
      "refitted each January and scored on 2017–2020.", lstm_b_section),
+    ("Option pricing",
+     "What each forecast’s volatility would have charged for a NIFTY at-the-money call and put, "
+     "against the market’s price and the fair price, month-ends 2017–2020.", pricing_section),
     ("Method and caveats", "What the lab assumes, and what it leaves out.", method_section),
 ]
 

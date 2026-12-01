@@ -10,6 +10,11 @@ volatility jumped; “Implied, unscaled” shows the implied volatility without 
 <a href="https://github.com/Dhirajdas18/implied-vol-surface">implied-vol-surface</a>, where implied
 volatility won. The window here holds a crash and the scale factors came from calm years; the ranking
 depends on the window.</li>
+<li>The option-pricing error prices a call and a put with Black-76 on the sale day’s fitted-surface
+forward and expiry. The market price is that surface’s implied volatility at the strike, not a raw quote; the
+forecasts use one flat volatility for both options, so skew, which the market charges for, counts against them;
+the 21-day forecast is used unchanged for expiries of 20 to 45 days; and the fair price uses the volatility
+NIFTY really had until expiry, so it is itself one noisy draw per option (44 months, 88 options).</li>
 <li>Days without an implied-volatility reading (38 of them) are dropped for every forecast, so all are
 scored on the same days. Research only, not investment advice.</li>
 </ul>
