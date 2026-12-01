@@ -1,0 +1,94 @@
+import math
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from lv import pricing
+
+
+def test_black76_parity():
+    F, K, T, s = 100.0, 95.0, 0.08, 0.2
+    c, p = pricing.black76(F, K, T, 0.065, s, "call"), pricing.black76(F, K, T, 0.065, s, "put")
+    assert c - p == pytest.approx(math.exp(-0.065 * T) * (F - K))
+    atm = pricing.black76(100.0, 100.0, 1 / 12, 0.0, 0.15, "call")
+    assert atm == pytest.approx(0.4 * 0.15 * math.sqrt(1 / 12) * 100, rel=0.01)
+
+
+def test_black76_rejects():
+    with pytest.raises(ValueError):
+        pricing.black76(100, 100, 0, 0.0, 0.2, "call")
+    with pytest.raises(ValueError):
+        pricing.black76(100, 100, 0.1, 0.0, 0, "call")
+    with pytest.raises(ValueError):
+        pricing.black76(100, 100, 0.1, 0.0, 0.2, "straddle")
+
+
+def _r(days, vals):
+    return pd.Series(vals, index=pd.DatetimeIndex(days))
+
+
+def test_fair_vol_exact():
+    d0 = pd.Timestamp("2020-01-01")
+    days = pd.bdate_range(d0, periods=11)
+    r = _r(days, [0.5] + [0.01] * 10)
+    assert pricing.fair_vol(r, d0, days[-1], 0.1) == pytest.approx(math.sqrt(10 * 1e-4 / 0.1))
+
+
+def test_settle_before_holiday_expiry():
+    d0 = pd.Timestamp("2020-01-01")
+    days = pd.bdate_range(d0, periods=6)
+    close = pd.Series(100.0, index=days)
+    svi = _svi([(d0, "2020-01-12", 25, True, True)])  # expiry on a Sunday
+    opts = pricing.book_options(svi, close, d0, d0)
+    assert (opts["settle_day"] == days[-1]).all()  # Fri 2020-01-08 is the last close
+    r = _r(days.append(pd.DatetimeIndex(["2020-01-13"])), [0.0] + [0.01] * 5 + [9.0])
+    fv = pricing.fair_vol(r, d0, opts["settle_day"].iloc[0], 1.0)
+    assert fv == pytest.approx(math.sqrt(5e-4))
+
+
+def _svi(specs):
+    return pd.DataFrame([{
+        "date": pd.Timestamp(d), "expiry": pd.Timestamp(e), "days": n, "T": n / 365, "F": 100.0,
+        "monthly": True, "converged": c, "a": 0.01, "b": 0.1, "rho": 0.0, "m": 0.0, "sigma": 0.1,
+    } for d, e, n, c, _ in specs])
+
+
+def test_book_options_select():
+    d0 = "2019-03-29"
+    close = pd.Series(1.0, index=pd.bdate_range("2019-03-01", "2019-06-01"))
+
+    def run(specs):
+        return pricing.book_options(_svi(specs), close, "2019-03-01", "2019-03-31")
+
+    o = run([(d0, "2019-04-08", 10, True, 0), (d0, "2019-04-28", 30, True, 0),
+             (d0, "2019-05-08", 40, True, 0)])
+    assert set(o["expiry"]) == {pd.Timestamp("2019-04-28")} and list(o["kind"]) == ["call", "put"]
+    assert list(o["K"]) == [pytest.approx(100.0), pytest.approx(95.0)]
+    o = run([(d0, "2019-04-28", 30, False, 0), (d0, "2019-05-08", 40, True, 0)])
+    assert set(o["expiry"]) == {pd.Timestamp("2019-05-08")}
+    assert run([(d0, "2019-04-08", 10, True, 0)]).empty
+
+
+def test_book_options_zone():
+    close = pd.Series(1.0, index=pd.bdate_range("2020-12-01", "2021-02-01"))
+    svi = _svi([("2020-12-31", "2021-01-28", 28, True, 0)])
+    assert pricing.book_options(svi, close, "2020-12-01", "2020-12-31").empty
+    with pytest.raises(ValueError):
+        pricing.book_options(svi, close, "2020-12-01", "2021-01-31")
+
+
+def test_price_gaps_exact_date():
+    d0 = pd.Timestamp("2019-03-29")
+    days = pd.bdate_range("2019-03-25", "2019-05-01")
+    close = pd.Series(1.0, index=days)
+    opts = pricing.book_options(_svi([(d0, "2019-04-28", 30, True, 0)]), close, d0, d0)
+    r = pd.Series(0.01, index=days)
+    fc = pd.DataFrame({"m": [0.15]}, index=[d0 - pd.Timedelta(days=1)])
+    g = pricing.price_gaps(opts, fc, r).set_index(["kind", "source"])
+    assert np.isnan(g.loc[("call", "m"), "price"]) and np.isnan(g.loc[("call", "m"), "gap_mkt"])
+    assert g.loc[("call", "market"), "price"] > 0 and g.loc[("call", "fair"), "price"] > 0
+    assert g.loc[("call", "fair"), "gap_fair"] == 0
+    fc2 = pd.DataFrame({"m": [0.15]}, index=[d0])
+    g2 = pricing.price_gaps(opts, fc2, r).set_index(["kind", "source"])
+    assert g2.loc[("put", "m"), "price"] > 0
