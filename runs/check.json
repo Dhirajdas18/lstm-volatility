@@ -1,0 +1,49 @@
+{
+  "status": "pending",
+  "fixed": "2026-12-02, before the first run of `lv report check`",
+  "chosen": "lstm_a",
+  "chosen_source": "docs/data/trade.json (never re-derived)",
+  "months": "month-ends from 2021-01 whose monthly expiry (20-45 days out) settles on or before the last NIFTY close in the data; a month whose listed expiry is after the last close is dropped even if a holiday moved settlement earlier; the count is printed, not asserted (design expects 70, 2021-01 to 2026-10)",
+  "forecasts": {
+    "lstm_a": "walk-forward, yearly refits 2021 onward, inputs return, gap and lr2; grid (hidden, look-back) [(8, 20), (8, 60), (16, 20), (16, 60)]; 20 seeds from 20261201; patience 50; 200-epoch cap; early-stopping tail 20%, purge 21 days; each year fitted on all data to the end of the year before; kept-epoch medians and cap hits printed. LSTM B is not refitted.",
+    "rv20": "as the rivals compute it",
+    "iv30_raw": "from the SVI surface (rivals.iv30)",
+    "pool_2016_20": "topic 5's walk-forward LSTM A forecasts (each year fitted on data to the end of the year before, cached); only 2021 onward is refitted; the run records pool_2016_20_equals_topic5 and the cache hits per year"
+  },
+  "pool": "expanding median of iv30_raw / forecast from 2016-01-04 across into 2021+, on strictly earlier days",
+  "gaps": "iv30_raw is carried forward at most 5 trading days; a day still missing is left out of the pool; a month-end whose ratio is missing (iv30_raw gap, or no forecast) is out (0) for every rule that needs it; counts and dates printed",
+  "rule": [
+    "1: mean(median rule on lstm_a minus median rule on rv20) > 0 and one-sided moving-block bootstrap p < 0.05 (3-month blocks, 10,000 draws, seed 20261201, trade.block_boot_p)",
+    "2: the median rule on lstm_a has Newey-West t >= 2 (score.nw_t, 1 lag)",
+    "3: its worst running fall <= 24 x its own monthly mean (mean > 0); the fall is measured from the running high starting at the first month, not from zero"
+  ],
+  "verdict": "all three hold: QL-170 reopens; otherwise it stays closed, with the measured difference recorded. No verdict is published if the data ends before the last month above or the pool reproduction boolean is false: the run reports that instead",
+  "costs": "verdict at today's rates",
+  "beside": [
+    "each trade charged the securities transaction tax of its own day (dated)",
+    "selling every month",
+    "median rule on rv20 alone",
+    "side (b) for LSTM A: the bought book in below-median months",
+    "forecast scores on 2021-26 daily points: QLIKE of lstm_a, gjr, scaled iv30 and rv20, Diebold-Mariano t against scaled iv30 with 21 Newey-West lags (score.scoreboard)"
+  ],
+  "history": "Muhurat sessions are dropped from the LSTM and rival history but kept in the book's close series, as in 2017-20; NSE files are fetched with 5 tries (waits 0, 5, 15, 60, 180 s)",
+  "records": "coverage (last dates of history, close, svi, vix; forecast years) and versions (python, torch, numpy, pandas)",
+  "crash": "once the status is running, a crash leaves it running; no automatic retry",
+  "pins": {
+    "src/lv/book.py": "e1fb4960ebc66b713b3d3b59274a6503a51297eac0ee6c847316f20f87b66692",
+    "src/lv/check.py": "ba15188b140013d0a24c5ecbf641286cdc102d2ebe2b89a62cbff20371d17d2e",
+    "src/lv/cli.py": "a48bbfa4ef1a8a97a7ece4f5ca9f37f7fbf4bbc9ace0482c0fbe88d478c62712",
+    "src/lv/data.py": "f39c1577fef34595bb4e83aa3ff0c78da93f0342eb5dc7d35ca1fb9278a7a2dc",
+    "src/lv/history.py": "e3c56b2091a3a60b2168e8357b71bccc90b0b20b066d406a7d8657466e2b4d46",
+    "src/lv/lstm.py": "02da84d7bc6f2a1198fd9d93097d8e8f05c9a8e4c50464d7fad71b3b2956d8e5",
+    "src/lv/pipeline.py": "eeec1230f3f526548e797e8616860dd0ab555cbfdfe3896848f60bb24a3a73c9",
+    "src/lv/pricing.py": "a60a3a1f479eedab23129158b59167bee7e9102b3469b13279903f04df8d8d74",
+    "src/lv/reportkit.py": "87b193b29fa9630856fbcecc524f10a756944dccc96d70d93c54e6244f857241",
+    "src/lv/reports.py": "4f7bd17ec5c6ad4b25b38c0ad4f0ab3c6eadc2c6d382c6d0d6b776998a7efa62",
+    "src/lv/rivals.py": "dc51138059b98378508268b2da6a30b219f351bedf1f5f695560e5648322c844",
+    "src/lv/score.py": "e9867d083ed23eee26e3c908f4567fd65fc8991bfdc7e1c62067455002e86782",
+    "src/lv/targets.py": "c0ea3d6c10a3aaf23839d032416f47f844a15073fb550b0db1d2399222b82bc9",
+    "src/lv/trade.py": "f073f647883a9190db9ced32914e117f219192fed752388530498c9c8e9c6aef",
+    "uv.lock": "6ac94e3e4d31edd02d9b15d421d0daf4ae41d0225b402aa72411ee7ea7e1d89b"
+  }
+}

@@ -122,6 +122,10 @@ Each month-end from January 2017 to November 2020 (47 months), the book sells th
 - **The rules that sold in February 2020 carry the same worst month.** Selling every month, the LSTM A and LSTM B median rules, "above 1" on LSTM A and the earlier simulator's rule all lost 4.10% of the forward price on the options sold on 2020-02-28. The 20-day and GJR-GARCH median rules sat that month out; their worst month was −0.82, on the options sold on 2018-09-28, and their worst running falls −1.33 and −1.15, against −4.25 for LSTM A's rule, −6.97 for LSTM B's and −6.52 for selling every month.
 - **Buying the same options in the cheap months lost money, and the tax in force at the time was lower.** Buying and hedging in months below the median lost 0.0479 a month on LSTM A's signal (21 months, t −0.67) and 0.0796 on LSTM B's (11 months, t −2.67). With the securities transaction tax in force on each sale date instead of today's, the means are higher: 0.2066 for LSTM A's rule, 0.1432 for B's, 0.2105 for the 20-day's and 0.1935 for selling every month; the choice uses today's rates.
 
+### The once-only check: rule fixed before the run
+
+The rule for the 2021–2026 check is in [`runs/check-rule.md`](runs/check-rule.md) and [`runs/check.json`](runs/check.json) (status pending), committed before any 2021 data was read. `check.json` pins the sha256 of the code and `uv.lock`; the run marks it running first and refuses to start if any pin differs. It runs once; a crash leaves it running. The reference model's question reopens only if all three tests pass.
+
 ## Quick start
 
 ```bash
