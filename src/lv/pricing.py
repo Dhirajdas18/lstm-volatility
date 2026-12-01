@@ -55,7 +55,7 @@ def book_options(svi: pd.DataFrame, close: pd.Series, start, end) -> pd.DataFram
         if exp >= data.CHECK_START:
             continue
         settle = close.index[close.index <= exp]
-        if len(settle) == 0:
+        if len(settle) == 0 or close.index[-1] < exp:  # can't confirm settlement
             continue
         F0 = float(s0["F"])
         for kind, m in (("call", 1.0), ("put", 0.95)):
@@ -69,7 +69,10 @@ def book_options(svi: pd.DataFrame, close: pd.Series, start, end) -> pd.DataFram
 def fair_vol(r: pd.Series, d0, settle_day, T) -> float:
     """Volatility a year that actually followed: sqrt(sum of squared daily log returns after d0, up
     to settle_day, / T). No 252 factor: T is calendar years."""
-    return math.sqrt(float((r[(r.index > d0) & (r.index <= settle_day)] ** 2).sum()) / T)
+    w = r[(r.index > d0) & (r.index <= settle_day)]
+    if w.isna().any():
+        raise ValueError(f"missing daily return between {d0.date()} and {settle_day.date()}")
+    return math.sqrt(float((w**2).sum()) / T)
 
 
 def _price(o, vol, rate) -> float:

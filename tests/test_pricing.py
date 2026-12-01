@@ -37,14 +37,34 @@ def test_fair_vol_exact():
 
 def test_settle_before_holiday_expiry():
     d0 = pd.Timestamp("2020-01-01")
-    days = pd.bdate_range(d0, periods=6)
+    days = pd.bdate_range(d0, "2020-01-20").drop(pd.Timestamp("2020-01-15"))  # Wed 15th: holiday
     close = pd.Series(100.0, index=days)
-    svi = _svi([(d0, "2020-01-12", 25, True, True)])  # expiry on a Sunday
+    svi = _svi([(d0, "2020-01-15", 25, True, True)])
     opts = pricing.book_options(svi, close, d0, d0)
-    assert (opts["settle_day"] == days[-1]).all()  # Fri 2020-01-08 is the last close
-    r = _r(days.append(pd.DatetimeIndex(["2020-01-13"])), [0.0] + [0.01] * 5 + [9.0])
-    fv = pricing.fair_vol(r, d0, opts["settle_day"].iloc[0], 1.0)
-    assert fv == pytest.approx(math.sqrt(5e-4))
+    assert (opts["settle_day"] == pd.Timestamp("2020-01-14")).all()
+    r = pd.Series(0.01, index=days)
+    r[pd.Timestamp("2020-01-16")] = 9.0  # after settlement: must not count
+    T = float(opts["T"].iloc[0])
+    assert pricing.fair_vol(r, d0, opts["settle_day"].iloc[0], T) == pytest.approx(
+        math.sqrt(9e-4 / T))  # 9 trading days after d0 up to the 14th
+    g = pricing.price_gaps(opts, pd.DataFrame(index=[d0]), r).set_index(["kind", "source"])
+    o = opts.iloc[0]
+    want = pricing.black76(o.F0, o.K, T, pricing.R, math.sqrt(9e-4 / T), "call") / o.F0 * 100
+    assert g.loc[("call", "fair"), "price"] == pytest.approx(want)
+
+
+def test_book_options_unsettled_expiry_dropped():
+    d0 = pd.Timestamp("2020-01-01")
+    close = pd.Series(100.0, index=pd.bdate_range(d0, "2020-01-14"))  # data ends before expiry
+    svi = _svi([(d0, "2020-01-15", 25, True, True)])
+    assert pricing.book_options(svi, close, d0, d0).empty
+
+
+def test_fair_vol_rejects_missing_return():
+    days = pd.bdate_range("2020-01-01", periods=5)
+    r = pd.Series([0.0, 0.01, np.nan, 0.01, 0.01], index=days)
+    with pytest.raises(ValueError):
+        pricing.fair_vol(r, days[0], days[-1], 0.1)
 
 
 def _svi(specs):
