@@ -55,3 +55,30 @@ def test_lake_ohlc_joins_renamed_index(tmp_path, monkeypatch):
     ohlc = data.lake_ohlc()
     assert list(ohlc.index) == [pd.Timestamp("2013-01-02"), pd.Timestamp("2013-02-08")]
     assert (ohlc["close"] == 1.5).all()
+
+
+def test_svi_and_market_filter_at_read(tmp_path, monkeypatch):
+    lake, iv = _tmp_lake(tmp_path)
+    monkeypatch.setenv("LV_LAKE_DIR", str(lake))
+    monkeypatch.setenv("LV_IV_DIR", str(iv))
+    seen = []
+    real = pd.read_parquet
+
+    def spy(*a, **kw):
+        seen.append(kw.get("filters"))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(pd, "read_parquet", spy)
+    data.svi(), data.market()
+    assert seen == [[("date", "<", data.CHECK_START)]] * 2
+
+
+def test_lake_ohlc_duplicate_date_names_it(tmp_path, monkeypatch):
+    (tmp_path / "index").mkdir()
+    pd.DataFrame(
+        {"date": [pd.Timestamp("2013-01-02")] * 2, "index": ["S&P CNX Nifty", "Nifty 50"],
+         "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5}
+    ).to_parquet(tmp_path / "index" / "2013-01-02.parquet")
+    monkeypatch.setenv("LV_LAKE_DIR", str(tmp_path))
+    with pytest.raises(ValueError, match="2013-01-02"):
+        data.lake_ohlc()

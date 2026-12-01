@@ -29,15 +29,21 @@ def lake_dir() -> Path:
 
 
 def svi() -> pd.DataFrame:
-    df = pd.read_parquet(iv_dir() / "data" / "derived" / "svi_daily.parquet")
+    df = pd.read_parquet(
+        iv_dir() / "data" / "derived" / "svi_daily.parquet", filters=[("date", "<", CHECK_START)]
+    )
     df["date"] = pd.to_datetime(df["date"])
-    return df[df["date"] < CHECK_START].reset_index(drop=True)
+    return df.reset_index(drop=True)
 
 
 def market() -> pd.DataFrame:
-    df = pd.read_parquet(lake_dir() / "market.parquet", columns=["date", "nifty", "vix"])
+    df = pd.read_parquet(
+        lake_dir() / "market.parquet",
+        columns=["date", "nifty", "vix"],
+        filters=[("date", "<", CHECK_START)],
+    )
     df["date"] = pd.to_datetime(df["date"])
-    return df[df["date"] < CHECK_START].set_index("date").sort_index()
+    return df.set_index("date").sort_index()
 
 
 def lake_ohlc() -> pd.DataFrame:
@@ -53,5 +59,7 @@ def lake_ohlc() -> pd.DataFrame:
     df = tbl.to_pandas()
     df["date"] = pd.to_datetime(df["date"])
     df = df[df["date"] < CHECK_START]  # belt and braces: file name and row date must agree
-    assert not df["date"].duplicated().any(), "NIFTY appears twice on a date"
+    dup = df["date"][df["date"].duplicated()]
+    if len(dup):
+        raise ValueError(f"NIFTY appears twice on {dup.iloc[0].date()}")
     return df.set_index("date").sort_index()

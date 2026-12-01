@@ -18,11 +18,6 @@ TEXT_2 = "#52514e"
 GRID = "#e6e5e1"
 # Categorical slots in fixed order (validated: CVD + normal-vision separation pass).
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
-COLORS = {
-    "hedged": SERIES[0],
-    "unhedged": SERIES[1],
-    "formula": "#52514e",  # TEXT_2: the theory reference stays neutral
-}
 MUTED = "#a3a29c"
 # Sequential blue ramp (light to dark) for magnitudes such as correlation.
 BLUE_RAMP = ["#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b"]
