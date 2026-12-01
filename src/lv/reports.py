@@ -21,6 +21,7 @@ REPORTS: dict[str, Callable[[Path], dict]] = {}
 
 
 DOCS = Path("docs/data")
+POOL0 = "2016-01-04"  # C3/T3: the median pool starts here, expanding, strictly earlier days
 
 
 def report_rivals(out_dir: Path) -> dict:
@@ -1002,7 +1003,7 @@ def report_trade(out_dir: Path) -> dict:
     import numpy as np
     import pandas as pd
 
-    from lv import book, data, history, plots, trade
+    from lv import book, data, history, pipeline, plots
 
     h = history.history()
     svi = data.svi()
@@ -1011,56 +1012,30 @@ def report_trade(out_dir: Path) -> dict:
     bk = book.book(book.month_cases(svi, close, START, END))
     months = bk.index
     assert len(months) == 47, len(months)  # Task-1 gate: same 47 months as dhs/07
-
-    pool0 = pd.Timestamp("2016-01-04")
-    last = months[-1]
-    raw = fc["iv30_raw"]
-    filled = raw[(raw.index >= pool0) & (raw.index <= last) & raw.isna()].index
-    gap = raw[(raw.index >= pool0) & (raw.index <= last)].isna()
-    longest = int(gap.groupby((~gap).cumsum()).sum().max())
-    assert longest <= 5, f"iv30_raw carried forward {longest} days in a row (limit 5)"
-    fc = fc.assign(iv30_raw=raw.ffill())  # T2: carried forward, no other fill
-    win = fc[(fc.index >= pool0) & (fc.index <= last)]
-    cols = ["lstm_a", "lstm_b", "rv20", "gjr", "iv30_raw"]
-    assert not win[cols].isna().any().any(), win[cols].isna().sum().to_dict()
     assert months.isin(fc.index).all()
+    win = fc.loc[POOL0:months[-1], ["lstm_a", "lstm_b", "rv20", "gjr"]]
+    assert not win.isna().any().any(), win.isna().sum().to_dict()
 
-    fs = ["lstm_a", "lstm_b", "rv20", "gjr"]
-    ratio = {f: fc["iv30_raw"] / fc[f] for f in fs}  # T1
-    sm = {f: trade.median_signal(ratio[f], months, pool0, with_median=True) for f in fs}
-    sig = {f: v[0] for f, v in sm.items()}
-    med = {f: v[1] for f, v in sm.items()}
-    r1 = {f: (ratio[f].reindex(months) > 1).astype(int) for f in ("lstm_a", "lstm_b")}
-
-    def rules_for(col):
-        net = bk[col]
-        out = {"every": net}
-        for f in fs:
-            out[f"med_{f}"] = trade.apply(net, sig[f], 1)
-        for f in r1:
-            out[f"simple_{f}"] = trade.apply(net, r1[f], 1)
-        rets = np.log(close[close.index < data.CHECK_START]).diff()
-        hist20 = np.sqrt((rets ** 2).rolling(20).mean() * 252).reindex(months)
-        assert hist20.notna().all()
-        out["dhs07"] = trade.apply(net, (bk["call_vol"] > hist20).astype(int), 1)
-        return out
-
-    rules = rules_for("net")
-    rules_d = rules_for("net_dated")
-    assert all(x.index.equals(months) for x in rules.values())
-    assert all(x.index.equals(months) for x in rules_d.values())
-
-    # Side (b): buy and hedge the same options in below-median months (own book, bought side).
+    rets = np.log(close[close.index < data.CHECK_START]).diff()
+    hist20 = np.sqrt((rets ** 2).rolling(20).mean() * 252).reindex(months)
+    assert hist20.notna().all()
     bk_buy = book.book(book.month_cases(svi, close, START, END), side=1)
-    assert bk_buy.index.equals(months)
-    side_b = {f"buy_{f}": trade.summary(trade.apply(bk_buy["net"], sig[f], -1))
-              for f in ("lstm_a", "lstm_b")}
+    old = DOCS / "trade.json"
+    was = json.loads(old.read_text(encoding="utf-8")).get("chosen") if old.exists() else None
 
-    KEEP = ("n", "traded", "worst_date", "t_note")
-    KEEP_NUM = ("mean", "sd", "t", "pos", "worst", "fall", "mean_dated")
-    summ = {k: {**trade.summary(v), "mean_dated": float(rules_d[k].mean())}
-            for k, v in rules.items()}
+    def run(ch):
+        return pipeline.run_book(bk, bk_buy, fc[["lstm_a", "lstm_b", "rv20", "gjr", "iv30_raw"]],
+                                 months, POOL0, ch, extra={"dhs07": (bk["call_vol"] > hist20)
+                                                           .astype(int)})
+
+    res = run(was or "lstm_a")
+    assert res["longest"] <= 5 and not len(res["left_out"]), "2017-20 gate: every gap filled"
+    assert not any(res["no_ratio"].values()), res["no_ratio"]
+    rules, summ, side_b = res["rules"], res["summ"], res["side_b"]
+    months, filled, longest = res["months"], res["filled"], res["longest"]
+    ratio, med, sig = res["ratio"], res["median"], res["signal"]
     sold = {k: summ[k]["traded"] for k in summ}
+    KEEP_NUM = ("mean", "sd", "t", "pos", "worst", "fall", "mean_dated")
 
     a, b = rules["med_lstm_a"], rules["med_lstm_b"]
     q = json.loads((DOCS / "lstm_b.json").read_text())["score"]
@@ -1071,38 +1046,26 @@ def report_trade(out_dir: Path) -> dict:
         chosen, by = ("lstm_a" if qa < qb else "lstm_b"), "qlike"
     else:
         chosen, by = ("lstm_a" if diff > 0 else "lstm_b"), "profit"
-    ch = rules[f"med_{chosen}"]
-    paired = {"a_minus_b": trade.paired(a, b),
-              "chosen_minus_med_rv20": trade.paired(ch, rules["med_rv20"]),
-              "chosen_minus_every": trade.paired(ch, rules["every"])}
-    rehearsal = trade.rehearsal(ch, rules["med_rv20"])
+    # T6: the choice is written once and never changed
+    assert was in (None, chosen), f"chosen changed from {was} to {chosen}; T6 forbids it"
+    if chosen != (was or "lstm_a"):
+        res = run(chosen)
+    paired, rehearsal, j = res["paired"], res["tests"], res["json"]
 
-    series = {"months": [f"{x:%Y-%m-%d}" for x in months],
-              "ratio": {f: [round(float(v), 4) for v in ratio[f].reindex(months)] for f in fs},
-              "signal": {f: [int(v) for v in sig[f]] for f in fs},
-              "median": {f: [round(float(v), 4) for v in med[f]] for f in fs},
-              "net": {k: [round(float(v), 4) for v in x] for k, x in rules.items()}}
     DOCS.mkdir(parents=True, exist_ok=True)
-    old = DOCS / "trade.json"
-    if old.exists():  # T6: the choice is written once and never changed
-        was = json.loads(old.read_text(encoding="utf-8")).get("chosen")
-        assert was in (None, chosen), f"chosen changed from {was} to {chosen}; T6 forbids it"
     (DOCS / "trade.json").write_text(json.dumps({
-        "n_months": len(months), "months": series["months"],
-        "iv30_raw_filled": [f"{x:%Y-%m-%d}" for x in filled],
-        "iv30_raw_longest_fill": longest,
+        "n_months": j["n_months"], "months": j["months"],
+        "iv30_raw_filled": j["iv30_raw_filled"],
+        "iv30_raw_longest_fill": j["iv30_raw_longest_fill"],
         "gate": {"n_months": len(months)},
-        "rules": {k: {kk: (vv if kk in KEEP else r4(vv)) for kk, vv in v.items()}
-                  for k, v in summ.items()},
-        "paired": {k: {kk: (vv if kk in ("better", "worse", "same", "n") else r4(vv))
-                       for kk, vv in v.items()} for k, v in paired.items()},
+        "rules": j["rules"],
+        "paired": j["paired"],
         "chosen": chosen,
         "choice": {"mean_a": r4(a.mean()), "mean_b": r4(b.mean()), "diff": r4(diff),
                    "tie": bool(tie), "by": by, "qlike_a": qa, "qlike_b": qb},
-        "rehearsal": {k: (v if isinstance(v, bool) else r4(v)) for k, v in rehearsal.items()},
-        "side_b": {k: {kk: (vv if kk in KEEP else r4(vv)) for kk, vv in v.items()}
-                   for k, v in side_b.items()},
-        "series": series}), encoding="utf-8")
+        "rehearsal": j["rehearsal"],
+        "side_b": j["side_b"],
+        "series": j["series"]}), encoding="utf-8")
 
     _plot_trade(rules, ratio[chosen], med[chosen], sig[chosen], chosen, months, out_dir, plots)
     t = pd.DataFrame(summ).T.astype({c: float for c in KEEP_NUM})
@@ -1157,3 +1120,119 @@ def _plot_trade(rules, ratio, med, sig, chosen, months, out_dir, plots) -> None:
 
 
 REPORTS["trade"] = report_trade
+
+
+CHECK = Path("runs/check.json")
+CHECK_PINS = (*(f"src/lv/{m}.py" for m in (
+    "book", "check", "data", "history", "lstm", "pipeline", "reportkit", "reports", "rivals",
+    "score", "targets", "trade")), "uv.lock")
+
+
+def report_check(out_dir: Path, rehearse: bool = False, rule_path: Path = CHECK) -> dict:
+    """Topic 6: the once-only check of the chosen LSTM median rule against the rv20 median rule on
+    the 2021-2026 month-ends (rule in runs/check.json, pushed before the run; C1-C8). Claims the
+    check first (pending -> running, pins verified), so nothing but the rule file and the pinned
+    files is read before it; a crash leaves it running (C8). `rehearse`: the same code with no
+    claim, the walled loaders and the 2017-2020 months; asserts topic 5's committed numbers and
+    writes nothing."""
+    import json
+
+    import pandas as pd
+
+    from lv import book, check, data, history, lstm, pipeline, rivals, score
+    from lv.targets import rv21
+
+    guard = None if rehearse else check.claim(rule_path, {k: Path(k) for k in CHECK_PINS})
+    committed = json.loads((DOCS / "trade.json").read_text(encoding="utf-8"))
+    chosen = committed["chosen"]  # never re-derived
+    assert chosen == "lstm_a", "only LSTM A is refitted on the check path (C7)"
+    assert guard is None or guard.get("chosen", chosen) == chosen
+
+    h = history.history(guard)
+    svi = data.svi(guard)
+    mkt = data.market(guard)
+    close = mkt["nifty"].dropna()
+    iv = rivals.iv30(svi)
+    start, end = (START, END) if rehearse else (data.CHECK_START, close.index[-1])
+    years = range(A_YEARS[0], h.index[-1].year + 1)
+
+    # C2: LSTM A. Years to 2020 are topic 5's fits on data before the wall (cache hits; they also
+    # fill the median pool, C3); each later year is refitted on all data to the end of the year
+    # before, same code and settings.
+    old = h[h.index < data.CHECK_START]
+    wf = [lstm.walk_forward(lstm.with_lr2(old[["r", "gap"]]), rv21(old["r"]), A_YEARS)]
+    new_years = [y for y in years if y > A_YEARS[-1]]
+    if new_years:
+        wf.append(lstm.walk_forward(lstm.with_lr2(h[["r", "gap"]]), rv21(h["r"]), new_years))
+    fits = {y: f for w in wf for y, f in w.attrs["fits"].items() if y >= pd.Timestamp(start).year}
+    fc = rivals.rivals(years, hist=h, vix=mkt["vix"], iv=iv)
+    fc["iv30_raw"] = iv.reindex(fc.index)
+    fc["lstm_a"] = pd.concat(wf).reindex(fc.index)
+
+    # C1: month-ends whose monthly 20-45-day expiry settles on or before the last close.
+    cases = [c for c in book.month_cases(svi, close, start, end, guard=guard)
+             if c["expiry"] <= close.index[-1]]
+    bk, bk_buy = book.book(cases), book.book(cases, side=1)
+    res = pipeline.run_book(bk, bk_buy, fc[["lstm_a", "rv20", "gjr", "iv30_raw"]], bk.index,
+                            POOL0, chosen)
+    j = json.loads(json.dumps(res["json"]))
+    t, s = res["tests"], res["summ"][f"med_{chosen}"]
+    verdict = {**{k: (v if isinstance(v, bool) else r4(v)) for k, v in t.items()},
+               "limit": r4(24 * s["mean"]), "reopens": t["p_pass"] and t["t_pass"]
+               and t["fall_pass"]}
+    sb = score.scoreboard(fc[["lstm_a", "gjr", "iv30", "rv20"]], rv21(h["r"]), start, end)
+    out = {"chosen": chosen, "period": [f"{pd.Timestamp(start):%Y-%m-%d}",
+                                        f"{pd.Timestamp(end):%Y-%m-%d}"],
+           **j, "verdict": verdict,
+           "verdict_dated": {k: (v if isinstance(v, bool) else r4(v))
+                             for k, v in res["tests_dated"].items()},
+           "iv30_raw_left_out": [f"{x:%Y-%m-%d}" for x in res["left_out"]],
+           "no_ratio": res["no_ratio"],
+           "score": {c: {k: r4(v) for k, v in row.items()} for c, row in sb.T.to_dict().items()},
+           "fits": {"stops": _stops(fits, lstm.MAX_EPOCHS), "caps": _caps(fits, lstm.MAX_EPOCHS),
+                    "config": {str(y): list(f["config"]) for y, f in fits.items()}}}
+
+    if rehearse:  # Step 2: the shared code reproduces topic 5 exactly
+        assert j["months"] == committed["months"] and len(j["months"]) == 47
+        for k in ("iv30_raw_filled", "iv30_raw_longest_fill", "rehearsal"):
+            assert j[k] == committed[k], k
+        for k, v in j["rules"].items():
+            assert v == committed["rules"][k], k
+            assert j["series"]["net"][k] == committed["series"]["net"][k], k
+        for k in ("ratio", "signal", "median"):
+            for f in j["series"][k]:
+                assert j["series"][k][f] == committed["series"][k][f], (k, f)
+        for k, v in j["paired"].items():
+            assert v == committed["paired"][k], k
+        assert j["side_b"] == {"buy_lstm_a": committed["side_b"]["buy_lstm_a"]}
+    else:
+        DOCS.mkdir(parents=True, exist_ok=True)
+        (DOCS / "check.json").write_text(json.dumps(out), encoding="utf-8")
+        guard.update({"status": "done", "results": {"verdict": verdict,
+                                                    "verdict_dated": out["verdict_dated"],
+                                                    "months": [j["months"][0], j["months"][-1]],
+                                                    "n_months": j["n_months"]}})
+        check._save(rule_path, guard)
+
+    summ = pd.DataFrame(res["summ"]).T[["traded", "mean", "t", "fall", "mean_dated"]]
+    return {
+        "mode": "rehearsal on 2017-2020 (no claim, nothing written)" if rehearse
+        else "the once-only check",
+        "book months (C1, printed not asserted)": f"{j['n_months']}: {j['months'][0]} to "
+        f"{j['months'][-1]}",
+        "iv30_raw carried forward (C4, max 5 days)": out["iv30_raw_filled"],
+        "iv30_raw longest gap": out["iv30_raw_longest_fill"],
+        "iv30_raw days left out of the pool (C4)": out["iv30_raw_left_out"],
+        "month-ends out for no ratio (C4)": out["no_ratio"],
+        "LSTM A fits (C2)": out["fits"]["stops"],
+        "LSTM A config per year": out["fits"]["config"],
+        "per rule (net, % of F0 per month; t = NW, 1 lag; mean_dated = dated STT)":
+            "\n" + summ.astype(float).round(4).to_string(),
+        f"verdict (C5): med_{chosen} vs med_rv20": verdict,
+        "beside: same tests at each trade's own day's STT (C6)": out["verdict_dated"],
+        "beside: side b, bought below-median months": j["side_b"],
+        "beside: forecast scores (C7)": "\n" + sb.round(4).to_string(),
+    }
+
+
+REPORTS["check"] = report_check

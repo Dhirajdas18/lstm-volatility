@@ -24,10 +24,14 @@ OHLC = ["open", "high", "low", "close"]
 # Dates: NSE circulars for 2017-2019 (nsearchives.nseindia.com/content/circulars), the Calcutta
 # Stock Exchange notice of 2008-10-15 for 2008; every date is checked against NSE's own equity
 # bhavcopy archive by muhurat_check() (a session that trades a small fraction of its neighbours).
+# 2021-2026: NSE session circulars CMTR/50050, COM/54026, CMTR/59124, CMTR/76941, COM/70362 and
+# the 2024 holiday list COM/59728 (nsearchives.nseindia.com/content/circulars); muhurat_check()
+# checks only dates before CHECK_START.
 MUHURAT = pd.DatetimeIndex([
     "2008-10-28", "2009-10-17", "2010-11-05", "2011-10-26", "2012-11-13", "2013-11-03",
     "2014-10-23", "2015-11-11", "2016-10-30", "2017-10-19", "2018-11-07", "2019-10-27",
-    "2020-11-14"])
+    "2020-11-14", "2021-11-04", "2022-10-24", "2023-11-12", "2024-11-01", "2025-10-21",
+    "2026-11-08"])
 
 
 def yahoo_nifty(start="2008-01-01", end="2014-01-01") -> pd.DataFrame:
@@ -155,7 +159,7 @@ def muhurat_check() -> pd.DataFrame:
     """Per Muhurat date: whether NSE's archive has a session, and its traded value over the
     median of the 10 weekday sessions on either side (a one-hour session trades far less)."""
     rows = {}
-    for d in MUHURAT:
+    for d in MUHURAT[MUHURAT < data.CHECK_START]:  # never fetch held-back days
         near = pd.bdate_range(d - pd.offsets.BDay(10), d + pd.offsets.BDay(10)).difference([d])
         v = bhav_value(near.union([d]))
         rows[d] = {"session": bool(pd.notna(v[d])),
