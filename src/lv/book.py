@@ -120,13 +120,14 @@ def forward_path(rows: pd.DataFrame, close: pd.Series, d0, expiry):
 
 
 def month_cases(svi: pd.DataFrame, close: pd.Series, start, end,
-                strikes=(("call", 1.0), ("put", 0.95))) -> list[dict]:
+                strikes=(("call", 1.0), ("put", 0.95)), guard: dict | None = None) -> list[dict]:
     """Each month-end's options in [start, end]: the nearest converged monthly expiry 20-45 days
     out, an ATM call and a 95% put at their SVI vols, with the forward path to settlement."""
-    if pd.Timestamp(end) >= data.CHECK_START:
-        raise ValueError(f"end must be before {data.CHECK_START.date()}")
-    svi = svi[svi["converged"] & (svi["date"] < data.CHECK_START)]
-    close = close[close.index < data.CHECK_START]
+    w = data.wall(guard)
+    if w is not None and pd.Timestamp(end) >= w:
+        raise ValueError(f"end must be before {w.date()}")
+    svi = svi[svi["converged"] & (True if w is None else svi["date"] < w)]
+    close = close if w is None else close[close.index < w]
     dates = pd.DatetimeIndex(sorted(svi["date"].unique()))
     dates = dates[(dates >= pd.Timestamp(start)) & (dates <= pd.Timestamp(end))]
     out = []
@@ -136,7 +137,7 @@ def month_cases(svi: pd.DataFrame, close: pd.Series, start, end,
             continue
         s0 = g.sort_values("days").iloc[0]
         exp = s0["expiry"]
-        if exp >= data.CHECK_START:
+        if w is not None and exp >= w:
             continue
         fp = forward_path(svi[(svi["expiry"] == exp) & (svi["date"] >= d0)], close, d0, exp)
         if fp is None:

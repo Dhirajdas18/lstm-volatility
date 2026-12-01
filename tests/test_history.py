@@ -84,8 +84,8 @@ def test_history_lake_wins(monkeypatch):
     y.loc[y.index >= SPLIT, "close"] *= 1.0001  # overlap rows differ slightly
     monkeypatch.setattr(history, "yahoo_nifty", lambda *a, **k: y)
     monkeypatch.setattr(history, "nse_2012", lambda: _nse(y))
-    monkeypatch.setattr(history.data, "lake_ohlc", lambda: lake)
-    monkeypatch.setattr(history, "calendar", lambda: y.index.union(lake.index))
+    monkeypatch.setattr(history.data, "lake_ohlc", lambda guard=None: lake)
+    monkeypatch.setattr(history, "calendar", lambda guard=None: y.index.union(lake.index))
     h = history.history()
     assert h.attrs["yahoo_ok"] and h.index.is_unique
     assert h.index.min() < SPLIT
@@ -99,8 +99,8 @@ def test_history_falls_back(monkeypatch):
     y["close"] *= 1.01
     monkeypatch.setattr(history, "yahoo_nifty", lambda *a, **k: y)
     monkeypatch.setattr(history, "nse_2012", lambda: _nse(y))
-    monkeypatch.setattr(history.data, "lake_ohlc", lambda: lake)
-    monkeypatch.setattr(history, "calendar", lambda: y.index.union(lake.index))
+    monkeypatch.setattr(history.data, "lake_ohlc", lambda guard=None: lake)
+    monkeypatch.setattr(history, "calendar", lambda guard=None: y.index.union(lake.index))
     h = history.history()
     assert not h.attrs["yahoo_ok"] and h.index.min() == lake.index.min()
 
@@ -111,8 +111,8 @@ def test_history_keeps_yahoo_when_only_high_is_off(monkeypatch):
     nse["high"] *= 1.01
     monkeypatch.setattr(history, "yahoo_nifty", lambda *a, **k: y)
     monkeypatch.setattr(history, "nse_2012", lambda: nse)
-    monkeypatch.setattr(history.data, "lake_ohlc", lambda: lake)
-    monkeypatch.setattr(history, "calendar", lambda: y.index.union(lake.index))
+    monkeypatch.setattr(history.data, "lake_ohlc", lambda guard=None: lake)
+    monkeypatch.setattr(history, "calendar", lambda guard=None: y.index.union(lake.index))
     h = history.history()
     assert h.attrs["check"]["ok"] and not h.attrs["official"]["ok"]
     assert h.attrs["official"]["ok_open"] and h.attrs["official"]["ok_close"]
@@ -125,8 +125,8 @@ def test_history_falls_back_on_bad_close(monkeypatch):
     nse["close"] *= 1.01
     monkeypatch.setattr(history, "yahoo_nifty", lambda *a, **k: y)
     monkeypatch.setattr(history, "nse_2012", lambda: nse)
-    monkeypatch.setattr(history.data, "lake_ohlc", lambda: lake)
-    monkeypatch.setattr(history, "calendar", lambda: y.index.union(lake.index))
+    monkeypatch.setattr(history.data, "lake_ohlc", lambda guard=None: lake)
+    monkeypatch.setattr(history, "calendar", lambda guard=None: y.index.union(lake.index))
     h = history.history()
     assert not h.attrs["yahoo_ok"] and h.index.min() == lake.index.min()
 

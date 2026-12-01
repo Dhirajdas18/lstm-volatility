@@ -141,12 +141,12 @@ def bhav_value(days, fetch=_fetch_bhav, pause=0.4) -> pd.Series:
     return _cached("bhav_value.parquet", days, fetch, ["value"], pause)["value"]
 
 
-def calendar() -> pd.DatetimeIndex:
+def calendar(guard: dict | None = None) -> pd.DatetimeIndex:
     """NSE trading days 2008-2020, Muhurat sessions left out: weekdays 2008-2012 with an equity
     bhavcopy in NSE's archive (Yahoo has no weekend day then), and the lake's daily files from
     2013."""
     old = bhav_value(pd.bdate_range("2008-01-01", "2012-12-31"))
-    new = data.lake_days()
+    new = data.lake_days(guard)
     days = old.index[old.notna()].union(new[new >= SPLIT])
     return days.difference(MUHURAT)
 
@@ -233,12 +233,12 @@ def add_returns(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def history() -> pd.DataFrame:
+def history(guard: dict | None = None) -> pd.DataFrame:
     """open, close, r, gap. Yahoo rows before 2013 are used only if its opens and closes pass both
     checks; Yahoo highs and lows never are (one day off in 2012), so high/low are dropped for all
     years. Muhurat sessions are dropped and the days are checked against NSE's calendar
     (attrs["calendar"]); missing days from 2012-03 are filled from NSE's index files."""
-    lake = data.lake_ohlc()
+    lake = data.lake_ohlc(guard)
     lake = lake[lake.index >= SPLIT]
     yahoo = yahoo_nifty()
     chk = overlap_check(yahoo, lake)
@@ -246,7 +246,7 @@ def history() -> pd.DataFrame:
     off = official_check(yahoo, nse.drop(nse.index.intersection(MUHURAT)))
     ok = all(v[f"ok_{c}"] for v in (chk, off) for c in ("open", "close"))
     df = pd.concat([yahoo[yahoo.index < SPLIT], lake]) if ok else lake
-    df, cal = align_calendar(df[["open", "close"]].sort_index(), calendar(), nse_index)
+    df, cal = align_calendar(df[["open", "close"]].sort_index(), calendar(guard), nse_index)
     df = add_returns(df)
     df.attrs.update(yahoo_ok=ok, yahoo_hl_ok=False, check=chk, official=off, calendar=cal)
     return df
