@@ -1,0 +1,69 @@
+"""Trade filters and statistics for the filtered books."""
+
+import numpy as np
+import pandas as pd
+
+from lv.score import nw_t
+
+
+def median_signal(ratio: pd.Series, d0s, pool_start) -> pd.Series:
+    """+1 sell, -1 buy, 0 out: ratio at d0 vs the median of ratios in [pool_start, d0)."""
+    out = {}
+    for d0 in d0s:
+        pool = ratio[(ratio.index >= pool_start) & (ratio.index < d0)].dropna()
+        r = ratio.get(d0, np.nan)
+        out[d0] = 0 if pool.empty or np.isnan(r) else int(np.sign(r - pool.median()))
+    return pd.Series(out, dtype=int)
+
+
+def apply(book_net: pd.Series, signal: pd.Series, side: int) -> pd.Series:
+    """Net P&L where the signal equals side, else 0, on the book's full index."""
+    return book_net.where(signal.reindex(book_net.index).fillna(0) == side, 0.0)
+
+
+def summary(x: pd.Series) -> dict:
+    x = pd.Series(x, dtype=float)
+    run = x.cumsum()
+    return {
+        "n": len(x),
+        "traded": int((x != 0).sum()),
+        "mean": float(x.mean()),
+        "sd": float(x.std()),
+        "t": nw_t(x, lags=1),
+        "pos": float((x > 0).mean()),
+        "worst": float(x.min()),
+        "fall": float((run - run.cummax()).min()),
+    }
+
+
+def paired(x: pd.Series, y: pd.Series) -> dict:
+    d = pd.Series(x, dtype=float) - pd.Series(y, dtype=float)
+    t, better = nw_t(d, lags=1), int((d > 0).sum())
+    return {"mean": float(d.mean()), "t": t, "better": better, "n": len(d)}
+
+
+def block_boot_p(d, block: int = 3, draws: int = 10_000, seed: int = 20261201) -> float:
+    """One-sided moving-block bootstrap p: share of centred resampled means >= observed."""
+    d = np.asarray(d, float)
+    n = len(d)
+    c = d - d.mean()
+    k = -(-n // block)
+    starts = np.random.default_rng(seed).integers(0, n - block + 1, size=(draws, k))
+    idx = (starts[:, :, None] + np.arange(block)).reshape(draws, -1)[:, :n]
+    return float((c[idx].mean(axis=1) >= d.mean()).mean())
+
+
+def rehearsal(chosen: pd.Series, base: pd.Series) -> dict:
+    """The three topic-6 tests on the choosing period (a rehearsal, not a verdict)."""
+    d = chosen - base
+    s = summary(chosen)
+    p = block_boot_p(d)
+    return {
+        "diff_mean": float(d.mean()),
+        "p": p,
+        "p_pass": bool(d.mean() > 0 and p < 0.05),
+        "t": s["t"],
+        "t_pass": bool(s["t"] >= 2),
+        "fall": s["fall"],
+        "fall_pass": bool(s["mean"] > 0 and abs(s["fall"]) <= 24 * s["mean"]),
+    }
