@@ -91,7 +91,7 @@ implied carry no information), with a Newey–West t (21 lags).
 - **LSTM B came last of the seven forecasts.** QLIKE 0.831, 1.54 times the 20-day forecast's, against GJR-GARCH 0.411, LSTM A 0.526, the 20-day 0.540 and scaled implied 0.557. Diebold–Mariano t is +1.52 against GJR, +0.99 against scaled implied and +1.48 against LSTM A, all under 2, so no gap is significant.
 - **No option input helped significantly; dropping all three scored lower.** Refitted without all three option inputs (history only, on B's 2015-on rows), QLIKE is 0.668 (t −1.76 against full B). Without VIX it is 0.863 (t +1.16), without implied volatility 0.871 (+1.51), without skew 0.883 (+0.48). Each single drop scored worse than full B and the history-only refit better, but none of these t reach 2.
 - **B does not just copy implied volatility, and its departures from it carry no significant information.** The daily logs of B and scaled implied volatility have a correlation of 0.148. In the regression, the slope is 0.079 with t 0.98 (n 927).
-- **2017 and the crash cost the most.** Error by year, LSTM B against GJR: 2017 0.529 against 0.284, 2018 0.166 against 0.193, 2019 0.180 against 0.143, 2020 2.475 against 1.036; 2018 is the one year B beat both GJR and LSTM A (0.219). Its 2017 forecasts stayed between 16.29% and 16.58% a year, 1.82 times realised on average: in the 2017 fit, trained on 328 days of 2015–16, the median start kept its weights from the first pass. In 2020 its forecasts averaged 0.56 times realised and peaked at 21.6% a year, against a realised peak of 88.4%. Without 2020-02-15 to 2020-05-01 (48 days) its QLIKE is 0.302, 1.14 times the 20-day's, against GJR 0.222.
+- **2017 and the crash cost the most.** Error by year, LSTM B against GJR: 2017 0.529 against 0.284, 2018 0.166 against 0.193, 2019 0.180 against 0.143, 2020 2.475 against 1.036; 2018 is the one year B beat both GJR and LSTM A (0.219). Its 2017 forecasts stayed between 16.29% and 16.58% a year, 1.82 times realised on average; in the 2017 fit, trained on 328 days of 2015–16, the median start kept its weights from the first pass. In 2020 its forecasts averaged 0.56 times realised and peaked at 21.6% a year, against a realised peak of 88.4%. Without 2020-02-15 to 2020-05-01 (48 days) its QLIKE is 0.302, 1.14 times the 20-day's, against GJR 0.222.
 - **B trained on far fewer days than A.** Training rows for 2017 to 2020 were 328, 486, 722 and 877, against 1,656 to 2,245 for LSTM A. The chosen size was 8 memory units reading 20 days in 2017 and 2019, and 16 reading 60 in 2018 and 2020. None of the 80 runs of the chosen sizes hit the 200-pass cap (4 of all 320 runs did); the median kept pass was 1, 53, 30.5 and 57.5 for 2017 to 2020.
 
 ## Quick start
@@ -101,7 +101,7 @@ uv sync
 uv run lv report rivals         # topics: rivals, lstm-sim, lstm-a, lstm-debug, lstm-b
 uv run lv report lstm-sim       # LSTM check on simulated returns: about 190 s
 uv run lv report lstm-a         # LSTM A walk-forward: about 410 s on a 12-core Mac, seconds once cached
-uv run lv report lstm-debug     # the training-setup check on simulated returns: about an hour
+uv run lv report lstm-debug     # the training-setup check on simulated returns: the slowest report (several thousand fits)
 uv run lv report lstm-b         # LSTM B and its four drop-input refits: about 380 s, seconds once cached
 uv run python scripts/build_site.py
 uv run pytest

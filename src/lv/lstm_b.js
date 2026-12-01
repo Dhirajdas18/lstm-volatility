@@ -3,7 +3,7 @@
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
   const narrow = () => matchMedia("(max-width: 600px)").matches;
   const pick = document.getElementById("lb-pick");
-  const colors = { gjr: "--green", iv30: "--accent", lstm_a: "--pink" };
+  const colors = { gjr: "--green", iv30: "--accent", lstm_a: "--violet" };
   function draw() {
     const c = pick.value, name = pick.selectedOptions[0].textContent;
     const tr = (y, nm, color, w) => ({ x: D.dates, y, mode: "lines", name: nm, line: { color, width: w },
