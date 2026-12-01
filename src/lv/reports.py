@@ -6,11 +6,21 @@ Adapted from deep-hedging's dh/reports.py. Topics register here as they ship.
 from collections.abc import Callable
 from pathlib import Path
 
+from lv.reportkit import (
+    A_YEARS,
+    END,
+    LABELS,
+    START,
+    daily_forecasts,
+    pct,
+    r4,
+    scored_sample,
+)
+
 REPORTS: dict[str, Callable[[Path], dict]] = {}
 
 
 DOCS = Path("docs/data")
-START, END = "2017-01-01", "2020-12-31"
 
 
 def report_rivals(out_dir: Path) -> dict:
@@ -33,8 +43,7 @@ def report_rivals(out_dir: Path) -> dict:
     dm = {vs: score.scoreboard(fc, y, START, END, vs=vs)[f"dm_t_vs_{vs}"]
           for vs in ("gjr", "iv30_raw")}
     cal = h.attrs["calendar"]
-    d = fc.loc[START:END].assign(y=y).dropna()
-    d = d[target_end(y.index).reindex(d.index) <= pd.Timestamp(END)]
+    d = scored_sample(fc, y)
     raw = fc.loc[START:END]
     fits = fc.attrs["fits"]
     ok = target_end(y.index)
@@ -47,7 +56,6 @@ def report_rivals(out_dir: Path) -> dict:
     crash = (loss.index >= "2020-02-15") & (loss.index <= "2020-05-01")
     ex = loss[~crash].mean()
 
-    pct = lambda s: [round(100 * float(v), 2) for v in s]  # noqa: E731
     DOCS.mkdir(parents=True, exist_ok=True)
     (DOCS / "rivals.json").write_text(json.dumps({
         "dates": [f"{x:%Y-%m-%d}" for x in d.index], "rv21": pct(d["y"]),
@@ -58,8 +66,7 @@ def report_rivals(out_dir: Path) -> dict:
                           for yr, r in by_year.iterrows()},
     }), encoding="utf-8")
 
-    labels = {"rv20": "20-day", "har": "HAR", "gjr": "GJR-GARCH", "vix": "India VIX",
-              "iv30": "30-day implied", "iv30_raw": "Implied, unscaled"}
+    labels = LABELS
     _plot_rivals(d, sb, labels, out_dir, plots)
     return {
         "common sample": f"{len(d)} days, {d.index[0]:%Y-%m-%d} to {d.index[-1]:%Y-%m-%d}",
@@ -205,7 +212,7 @@ def report_lstm_sim(out_dir: Path) -> dict:
     import pandas as pd
 
     from lv import lstm, plots, rivals, score
-    from lv.targets import rv21, target_end
+    from lv.targets import rv21
 
     prm = rivals.rivals(years=[2016]).attrs["fits"][2016]["gjr"]
     r = rivals.simulate_gjr(prm, SIM_N, SIM_SEED)
@@ -228,8 +235,7 @@ def report_lstm_sim(out_dir: Path) -> dict:
         wf = lstm.walk_forward(xin, y, years, **kw)
         fc = pd.DataFrame({"lstm": wf, "true": true, "rv20": rv20}, index=days)
         sb = score.scoreboard(fc, y, start, end, vs="true")
-        d = fc.loc[start:end].assign(y=y).dropna()
-        d = d[target_end(y.index).reindex(d.index) <= pd.Timestamp(end)]  # scoreboard's sample
+        d = scored_sample(fc, y, start, end)
         q = sb["qlike"]
         ratio = float(q["lstm"] / q["true"])
         fits = wf.attrs["fits"]
@@ -302,7 +308,6 @@ def report_lstm_sim(out_dir: Path) -> dict:
 REPORTS["lstm-sim"] = report_lstm_sim
 
 
-A_YEARS = range(2016, 2021)  # 2016 is burn-in, never scored
 A_FIRST_RUN = {  # topic 2's committed LSTM A run (commit 11a0f85's lstm_a.json), kept as the record
     "setup": "inputs r and gap, 5 seeds",
     "score": {"n": 927.0, "qlike": 0.6365, "rel_to_rv20": 1.1797, "dm_t_vs_gjr": 1.506,
@@ -321,22 +326,20 @@ def report_lstm_a(out_dir: Path) -> dict:
     import numpy as np
     import pandas as pd
 
-    from lv import data, history, lstm, plots, rivals, score
-    from lv.targets import rv21, target_end
+    from lv import data, history, lstm, plots, score
+    from lv.targets import rv21
 
     h = history.history()
     y = rv21(h["r"])
     t0 = time.perf_counter()
-    wf = lstm.walk_forward(lstm.with_lr2(h[["r", "gap"]]), y, A_YEARS)
+    fc = daily_forecasts(h, data.svi())
     secs = time.perf_counter() - t0
-    fc = rivals.rivals()
-    fc["iv30_raw"] = rivals.iv30(data.svi()).reindex(fc.index)
-    fc["lstm_a"] = wf.reindex(fc.index)
+    wf = fc.attrs["wf"]["lstm_a"]
+    fc = fc.drop(columns="lstm_b")  # topic 3's forecast is not scored here
     sb = score.scoreboard(fc, y, START, END, vs="gjr")
     sb["dm_t_vs_iv30"] = score.scoreboard(fc, y, START, END)["dm_t_vs_iv30"]
     assert sb["n"].iloc[0] == 927, sb["n"].iloc[0]
-    d = fc.loc[START:END].assign(y=y).dropna()
-    d = d[target_end(y.index).reindex(d.index) <= pd.Timestamp(END)]  # scoreboard's sample
+    d = scored_sample(fc, y)
     loss = pd.DataFrame({c: score.qlike(d["y"] ** 2, d[c] ** 2) for c in fc.columns}, index=d.index)
     by_year = loss.groupby(loss.index.year).mean()
     by_year.index.name = "year"
@@ -347,8 +350,6 @@ def report_lstm_a(out_dir: Path) -> dict:
     t = d["y"].mean()
     chg = np.log(d[list(fc.columns)]).diff().std()  # day-to-day move of each forecast
 
-    pct = lambda s: [round(100 * float(v), 2) for v in s]  # noqa: E731
-    r4 = lambda v: None if v is None or np.isnan(v) else round(float(v), 4)  # noqa: E731
     caps = _caps({yr: f for yr, f in fits.items() if yr > A_YEARS[0]}, lstm.MAX_EPOCHS)
     fitrows = {str(yr): {"hidden": f["config"][0], "lookback": f["config"][1],
                          "epochs": f["epochs"], "best_epoch": f["best_epoch"],
@@ -367,8 +368,7 @@ def report_lstm_a(out_dir: Path) -> dict:
         "fits": fitrows, "caps": caps, "first_run": first,
     }), encoding="utf-8")
 
-    labels = {"rv20": "20-day", "har": "HAR", "gjr": "GJR-GARCH", "vix": "India VIX",
-              "iv30": "30-day implied", "iv30_raw": "Implied, unscaled", "lstm_a": "LSTM A"}
+    labels = LABELS
     _plot_lstm_a(d, sb, labels, out_dir, plots)
     return {
         "inputs": list(lstm.with_lr2(h[["r", "gap"]]).columns),
@@ -492,7 +492,6 @@ def _debug_run(case: dict, spec: dict) -> dict:
     import pandas as pd
 
     from lv import lstm, score
-    from lv.targets import target_end
 
     r, y, years = case["r"], case["y"], case["years"]
     x = r.to_frame("r")
@@ -506,8 +505,7 @@ def _debug_run(case: dict, spec: dict) -> dict:
     fc = pd.DataFrame({"lstm": wf, **{c: case[c] for c in ("true", "rv20", "floor")}},
                       index=case["days"])
     q = score.scoreboard(fc, y, start, end, vs="true")["qlike"]
-    d = fc.loc[start:end].assign(y=y).dropna()
-    d = d[target_end(y.index).reindex(d.index) <= pd.Timestamp(end)]  # scoreboard's sample
+    d = scored_sample(fc, y, start, end)
     ratio = float(q["lstm"] / q["true"])
     return {"ratio": round(ratio, 4), "qlike_lstm": round(float(q["lstm"]), 4),
             "qlike_true": round(float(q["true"]), 4), "qlike_rv20": round(float(q["rv20"]), 4),
@@ -715,24 +713,20 @@ def report_lstm_b(out_dir: Path) -> dict:
     import pandas as pd
 
     from lv import data, history, lstm, plots, rivals, score
-    from lv.targets import rv21, target_end
+    from lv.targets import rv21
 
     h = history.history()
     y = rv21(h["r"])
     svi = data.svi()
     x = lstm.option_inputs(h, data.market()["vix"], rivals.iv30(svi), rivals.skew30(svi))
     t0 = time.perf_counter()
-    wf_a = lstm.walk_forward(lstm.with_lr2(h[["r", "gap"]]), y, A_YEARS)  # cache hit (Task 2)
-    secs_a = time.perf_counter() - t0
-    wfs, secs = {}, {}
-    for name, cols in {"lstm_b": [], **B_DROPS}.items():
+    fc = daily_forecasts(h, svi)
+    secs_ab = round(time.perf_counter() - t0)
+    wfs, secs = {"lstm_b": fc.attrs["wf"]["lstm_b"]}, {}
+    for name, cols in B_DROPS.items():
         t0 = time.perf_counter()
         wfs[name] = lstm.walk_forward(x.drop(columns=cols), y, A_YEARS)
         secs[name] = round(time.perf_counter() - t0)
-    fc = rivals.rivals()
-    fc["iv30_raw"] = rivals.iv30(svi).reindex(fc.index)
-    fc["lstm_a"] = wf_a.reindex(fc.index)
-    fc["lstm_b"] = wfs["lstm_b"].reindex(fc.index)
     sb = score.scoreboard(fc, y, START, END, vs="gjr")
     for vs in ("iv30", "lstm_a"):
         sb[f"dm_t_vs_{vs}"] = score.scoreboard(fc, y, START, END, vs=vs)[f"dm_t_vs_{vs}"]
@@ -742,8 +736,7 @@ def report_lstm_b(out_dir: Path) -> dict:
                                START, END, vs="lstm_b")
     assert drop_sb["n"].iloc[0] == 927, drop_sb["n"].iloc[0]  # same days as the main scoreboard
     drop_sb = drop_sb.loc[["lstm_b", *B_DROPS], ["qlike", "rel_to_rv20", "dm_t_vs_lstm_b"]]
-    d = fc.loc[START:END].assign(y=y).dropna()
-    d = d[target_end(y.index).reindex(d.index) <= pd.Timestamp(END)]  # scoreboard's sample
+    d = scored_sample(fc, y)
     copy = _copy_test(d["y"], d["lstm_b"], d["iv30"])  # iv30 = the scaled rival column
     loss = pd.DataFrame({c: score.qlike(d["y"] ** 2, d[c] ** 2) for c in fc.columns}, index=d.index)
     by_year = loss.groupby(loss.index.year).mean()
@@ -752,8 +745,6 @@ def report_lstm_b(out_dir: Path) -> dict:
     ex = loss[~crash].mean()
     t = d["y"].mean()
 
-    pct = lambda s: [round(100 * float(v), 2) for v in s]  # noqa: E731
-    r4 = lambda v: None if v is None or np.isnan(v) else round(float(v), 4)  # noqa: E731
     scored = lambda f: {yr: v for yr, v in f.items() if yr > A_YEARS[0]}  # noqa: E731
 
     def fitrows(fits):
@@ -781,10 +772,7 @@ def report_lstm_b(out_dir: Path) -> dict:
         "longest_fill": x.attrs["longest_fill"],
     }), encoding="utf-8")
 
-    labels = {"rv20": "20-day", "har": "HAR", "gjr": "GJR-GARCH", "vix": "India VIX",
-              "iv30": "30-day implied", "iv30_raw": "Implied, unscaled", "lstm_a": "LSTM A",
-              "lstm_b": "LSTM B", "b_hist": "B, history only", "b_no_vix": "B without VIX",
-              "b_no_iv30": "B without implied", "b_no_skew30": "B without skew"}
+    labels = LABELS
     _plot_lstm_b(d, sb, drop_sb, labels, out_dir, plots)
     return {
         "inputs": list(x.columns),
@@ -793,7 +781,7 @@ def report_lstm_b(out_dir: Path) -> dict:
             x.attrs["filled"]).T.to_string(),
         "longest run of filled days": x.attrs["longest_fill"],
         "walk-forward time per fit (s; cached fits load in seconds)": {
-            "lstm_a": round(secs_a), **secs},
+            "lstm_a and lstm_b": secs_ab, **secs},
         "common sample": f"{len(d)} days, {d.index[0]:%Y-%m-%d} to {d.index[-1]:%Y-%m-%d}",
         "lstm_b missing 2017-20 (days)": int(fc["lstm_b"].loc[START:END].isna().sum()),
         "mean rv21": round(float(t), 4),

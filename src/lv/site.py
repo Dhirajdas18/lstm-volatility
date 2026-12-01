@@ -12,6 +12,7 @@ from pathlib import Path
 from string import Template
 
 from lv import plots
+from lv.reportkit import LABELS
 
 FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
 ICON = (
@@ -30,10 +31,7 @@ LSTMAJS = (HERE / "lstm_a.js").read_text(encoding="utf-8")
 LSTMB = Template((HERE / "lstm_b.html").read_text(encoding="utf-8"))
 LSTMBJS = (HERE / "lstm_b.js").read_text(encoding="utf-8")
 DATA = Path("docs/data")
-NAMES = {"rv20": "20-day", "har": "HAR", "gjr": "GJR-GARCH", "vix": "India VIX",
-         "iv30": "30-day implied", "iv30_raw": "Implied, unscaled", "lstm_a": "LSTM A",
-         "lstm_b": "LSTM B", "b_hist": "B, history only", "b_no_vix": "B without VIX",
-         "b_no_iv30": "B without implied", "b_no_skew30": "B without skew"}
+NAMES = LABELS
 PICK = ' class="pick"'
 
 
