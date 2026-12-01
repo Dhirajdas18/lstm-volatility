@@ -117,6 +117,14 @@ def test_pool_equals_serial():
     assert a.attrs["fits"] == b.attrs["fits"]
 
 
+def test_pool_forwards_lr():
+    x, y = data3()
+    a, b, c = (lstm.walk_forward(x, y, [2011], workers=w, cache=None, lr=lr, **TINY)
+               for w, lr in ((1, 3e-4), (2, 3e-4), (2, lstm.LR)))
+    pd.testing.assert_series_equal(a, b, check_exact=True)
+    assert not a.equals(c)
+
+
 def test_cache_resume(tmp_path, monkeypatch):
     x, y = data3()
     a = lstm.walk_forward(x, y, [2011, 2012], workers=1, cache=tmp_path, **TINY)

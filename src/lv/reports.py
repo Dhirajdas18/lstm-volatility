@@ -415,6 +415,13 @@ GATE, TIE, FLOOR_WARN = 1.10, 0.005, 1.05
 STAGE2 = {"V2": {"lr2": True}, "V5": {"lr2": True, "lr": 3e-4}}
 SEEN_SEEDS = (SIM_SEED, *CONFIRM_SEEDS)
 FRESH_SEEDS = tuple(range(20261204, 20261209))
+# Stage 3 (user ruling 2026-12-01): longer training at the smaller step vs more seeds, chosen on
+# all eight paths seen so far; the winner is adopted either way, judged on five fresh paths.
+STAGE3 = {"V2": {"lr2": True},
+          "V6": {"lr2": True, "lr": 3e-4, "max_epochs": 600},
+          "V7": {"lr2": True, "seeds": [20261201 + i for i in range(20)]}}
+SEEN3_SEEDS = (*SEEN_SEEDS, *FRESH_SEEDS)
+FRESH3_SEEDS = tuple(range(20261209, 20261214))
 
 
 def _sim_case(prm: dict, n: int, seed: int) -> dict:
@@ -453,7 +460,9 @@ def _debug_run(case: dict, spec: dict) -> dict:
     if spec.get("lr2"):
         x = x.assign(lr2=np.log(r**2 + 1e-8))  # squared-return size on a log scale
     wf = lstm.walk_forward(x, y, years, grid=spec.get("grid", lstm.GRID),
-                           clip=spec.get("clip", lstm.CLIP), lr=spec.get("lr", lstm.LR))
+                           clip=spec.get("clip", lstm.CLIP), lr=spec.get("lr", lstm.LR),
+                           max_epochs=spec.get("max_epochs", lstm.MAX_EPOCHS),
+                           seeds=spec.get("seeds", lstm.SEEDS))
     start, end = f"{years[0]}-01-01", f"{years[-1]}-12-31"
     fc = pd.DataFrame({"lstm": wf, **{c: case[c] for c in ("true", "rv20", "floor")}},
                       index=case["days"])
@@ -485,6 +494,8 @@ def report_lstm_debug(out_dir: Path) -> dict:
     only: baseline refit (must reproduce topic 2's ratio), V1-V4 each one change, the GJR-refit
     floor, the choice rule, and confirmation on two fresh paths made after the choice."""
     import json
+
+    from lv import lstm
 
     sim = json.loads((DOCS / "lstm_sim.json").read_text(encoding="utf-8"))
     prm = sim["params"]  # the 2016 GJR fit topic 2 simulated with; no real data is read here
@@ -524,7 +535,10 @@ def report_lstm_debug(out_dir: Path) -> dict:
             "any fitted model; propose re-stating the gate relative to the floor"
             if rule.startswith("stop") and floor_ratio > FLOOR_WARN else "")
 
-    s2 = _stage2(path)
+    s2 = _stage(path, 2, STAGE2, SEEN_SEEDS, FRESH_SEEDS, "V2 vs V5 = V2 + lr 3e-4", False)
+    s3 = _stage(path, 3, STAGE3, SEEN3_SEEDS, FRESH3_SEEDS,
+                "V2 vs V6 = V2 + lr 3e-4, 600 epochs vs V7 = V2 with 20 seeds", True)
+    m = {**STAGE2["V2"], **STAGE3[s3["adopted"]]}
     keep = ("ratio", "qlike_lstm", "qlike_true", "qlike_rv20", "gate", "median_abs_err",
             "floor_ratio")
     DOCS.mkdir(parents=True, exist_ok=True)
@@ -534,7 +548,11 @@ def report_lstm_debug(out_dir: Path) -> dict:
         "adopted": adopted if not rule.startswith("stop") else None, "rule": rule, "note": note,
         "confirm": {s: {f: c[f] for f in keep} for s, c in confirm.items()},
         "params": prm, "n": SIM_N, "seed": SIM_SEED, "v4_n": DEBUG_V4_N,
-        "years": case["years"], "gate": GATE, "stage2": s2["json"],
+        "years": case["years"], "gate": GATE, "stage2": s2["json"], "stage3": s3["json"],
+        "machinery": {"variant": s3["adopted"], "inputs": ["r", "lr2"],
+                      "lr": m.get("lr", lstm.LR),
+                      "max_epochs": m.get("max_epochs", lstm.MAX_EPOCHS),
+                      "seeds": len(m.get("seeds", lstm.SEEDS))},
     }), encoding="utf-8")
 
     def line(v):
@@ -557,56 +575,63 @@ def report_lstm_debug(out_dir: Path) -> dict:
         **{f"confirmation seed {s}": line(c) for s, c in confirm.items()},
         **({"note": note} if note else {}),
         **s2["print"],
+        **s3["print"],
     }
 
 
-def _stage2(path) -> dict:
-    """V2 vs V5 on the seen paths (lower mean ratio; within TIE, V2), then the winner on the
-    fresh paths: gate = mean ratio <= GATE and mean LSTM QLIKE < mean rv20 QLIKE."""
+def _stage(path, n: int, variants: dict, seen_seeds, fresh_seeds, title: str,
+           adopt_always: bool) -> dict:
+    """Every variant on the seen paths; choice = lowest mean ratio, but within TIE of it the first
+    in `variants` order (simpler first); then the winner on fresh paths drawn only after the
+    choice: gate = mean ratio <= GATE and mean LSTM QLIKE < mean rv20 QLIKE."""
     import numpy as np
 
     from lv import lstm
 
     keep = ("ratio", "qlike_lstm", "qlike_true", "qlike_rv20", "floor_ratio")
-    seen = {v: {s: _debug_run(path(s), spec) for s in SEEN_SEEDS} for v, spec in STAGE2.items()}
+    seen = {v: {s: _debug_run(path(s), spec) for s in seen_seeds} for v, spec in variants.items()}
     mean = {v: float(np.mean([o["raw"]["ratio"] for o in runs.values()]))
             for v, runs in seen.items()}
-    chosen = "V5" if mean["V2"] - mean["V5"] > TIE else "V2"
-    fresh = {s: _debug_run(path(s), STAGE2[chosen]) for s in FRESH_SEEDS}  # drawn after the choice
+    best = min(mean.values())
+    chosen = next(v for v in variants if mean[v] <= best + TIE)
+    fresh = {s: _debug_run(path(s), variants[chosen]) for s in fresh_seeds}  # drawn after choice
     f_ratio = float(np.mean([o["raw"]["ratio"] for o in fresh.values()]))
     f_lstm = float(np.mean([o["raw"]["lstm"] for o in fresh.values()]))
     f_rv20 = float(np.mean([o["raw"]["rv20"] for o in fresh.values()]))
     gate = bool(f_ratio <= GATE and f_lstm < f_rv20)
+    adopted = chosen if gate or adopt_always else None
     means = {"ratio": round(f_ratio, 4), "qlike_lstm": round(f_lstm, 4),
              "qlike_rv20": round(f_rv20, 4),
              **{k: round(float(np.mean([o[k] for o in fresh.values()])), 4)
                 for k in ("qlike_true", "floor_ratio")}}
+    caps = {v: spec.get("max_epochs", lstm.MAX_EPOCHS) for v, spec in variants.items()}
     stops = {v: _stops({(s, yr): f for s, o in runs.items() for yr, f in o["fits"].items()},
-                       lstm.MAX_EPOCHS) for v, runs in seen.items()}
+                       caps[v]) for v, runs in seen.items()}
 
     def line(o):
         return ", ".join(f"{k} {o[k]}" for k in keep) + f", configs {o['configs']}"
 
-    return {"json": {
+    return {"chosen": chosen, "adopted": adopted, "json": {
         "seen": {v: {**{str(s): o["ratio"] for s, o in runs.items()}, "mean": round(mean[v], 4)}
                  for v, runs in seen.items()},
         "chosen": chosen,
         "fresh": {**{str(s): {k: o[k] for k in keep} for s, o in fresh.items()}, "mean": means},
-        "gate": gate, "adopted": chosen if gate else None, "stops": stops},
+        "gate": gate, "adopted": adopted, "stops": stops},
         "print": {
-            "stage 2 (V2 vs V5 = V2 + lr 3e-4; seen seeds "
-            f"{list(SEEN_SEEDS)})": "\n" + "\n".join(
+            f"stage {n} ({title}; seen seeds {list(seen_seeds)})": "\n" + "\n".join(
                 f"  {v} seed {s}: {line(o)}" for v, runs in seen.items() for s, o in runs.items()),
-            "stage 2 seen mean ratio": {v: round(m, 4) for v, m in mean.items()},
-            "stage 2 stopping on seen paths (best epoch = restored weights; cap "
-            f"{lstm.MAX_EPOCHS})": "\n" + "\n".join(
-                f"  {v} {k}: {st}" for v, d in stops.items() for k, st in d.items()),
-            "stage 2 chosen (lower mean ratio; within 0.005: V2)": chosen,
-            "stage 2 fresh paths": "\n" + "\n".join(f"  seed {s}: {line(o)}"
-                                                    for s, o in fresh.items()),
-            "stage 2 fresh means": means,
-            f"stage 2 gate (mean ratio <= {GATE} and mean lstm qlike < mean rv20)": gate,
-            "stage 2 adopted": chosen if gate else None}}
+            f"stage {n} seen mean ratio": {v: round(m, 4) for v, m in mean.items()},
+            f"stage {n} stopping on seen paths (best epoch = restored weights)": "\n" + "\n".join(
+                f"  {v} (cap {caps[v]}) {k}: {st}"
+                for v, d in stops.items() for k, st in d.items()),
+            f"stage {n} chosen (lowest mean ratio; within {TIE}: first of {list(variants)})":
+                chosen,
+            f"stage {n} fresh paths": "\n" + "\n".join(f"  seed {s}: {line(o)}"
+                                                       for s, o in fresh.items()),
+            f"stage {n} fresh means": means,
+            f"stage {n} gate (mean ratio <= {GATE} and mean lstm qlike < mean rv20)": gate,
+            f"stage {n} adopted" + (" (best found, regardless of gate)" if adopt_always else ""):
+                adopted}}
 
 
 REPORTS["lstm-debug"] = report_lstm_debug
