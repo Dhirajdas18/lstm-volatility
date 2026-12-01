@@ -13,6 +13,7 @@ from lv.targets import H, rv21, target_end
 
 COLS = ["rv20", "har", "gjr", "vix", "iv30"]
 GJR = dict(mean="Zero", vol="GARCH", p=1, o=1, q=1, dist="t", rescale=False)
+GJR_NAMES = ["omega", "alpha[1]", "gamma[1]", "beta[1]", "nu"]  # arch's parameter order
 
 
 def implied_at(day: pd.DataFrame, days: float, col: str) -> float | None:
@@ -26,10 +27,17 @@ def implied_at(day: pd.DataFrame, days: float, col: str) -> float | None:
     return float(np.interp(t, d["T"], d[col]) / t)
 
 
+def duplicate_t(svi: pd.DataFrame) -> int:
+    """Converged slices sharing a date and T with another (a weekly and a monthly on one expiry)."""
+    return int(svi[svi["converged"]].duplicated(["date", "T"]).sum())
+
+
 def iv30(svi: pd.DataFrame) -> pd.Series:
     """30-calendar-day at-the-money implied vol per date (monthly and weekly slices, converged
-    fits); NaN when no slice lies on each side of 30 days (no extrapolation)."""
-    s = svi[svi["converged"]].assign(w=lambda d: d["atm_vol"] ** 2 * d["T"])
+    fits; the monthly one kept where two share an expiry); NaN when no slice lies on each side of
+    30 days (no extrapolation)."""
+    s = (svi[svi["converged"]].sort_values("monthly", ascending=False)
+         .drop_duplicates(["date", "T"]).assign(w=lambda d: d["atm_vol"] ** 2 * d["T"]))
     v = {d: implied_at(day, 30, "w") for d, day in s.groupby("date")}
     out = pd.Series({d: np.nan if x is None else x for d, x in v.items()}, dtype=float)
     out.index.name = "date"
@@ -45,10 +53,10 @@ def har_features(daily_var: pd.Series) -> pd.DataFrame:
     )
 
 
-def _fit_rows(y: pd.Series, x, year: int):
-    """Rows usable for a year-`year` fit: target and inputs present, target window ending before
-    Y-01-01 (so the day itself is also before it)."""
-    ok = (target_end(y.index) < pd.Timestamp(year, 1, 1)) & y.notna()
+def fit_rows(y: pd.Series, x, cutoff: pd.Timestamp):
+    """Rows usable for a fit that must not see `cutoff` or later: target and inputs present, and
+    the 21-day target window ending before cutoff (so the day itself is also before it)."""
+    ok = (target_end(y.index) < cutoff) & y.notna()
     ok &= x.notna().all(axis=1) if isinstance(x, pd.DataFrame) else x.notna()
     return y[ok], x[ok]
 
@@ -61,7 +69,7 @@ def _ols(X: pd.DataFrame, y: pd.Series, year: int) -> np.ndarray:
 
 def scale_k(y: pd.Series, x: pd.Series, year: int) -> tuple[float, int]:
     """k = sqrt(mean y^2 / mean x^2) on the rows allowed for year `year`, and their count."""
-    yy, xx = _fit_rows(y, x, year)
+    yy, xx = fit_rows(y, x, pd.Timestamp(year, 1, 1))
     if not len(yy):
         return float("nan"), 0
     return float(np.sqrt((yy**2).mean() / (xx**2).mean())), len(yy)
@@ -72,7 +80,8 @@ def _gjr_fit(r_pct: pd.Series, year: int) -> dict:
 
     res = arch_model(r_pct, **GJR).fit(disp="off", show_warning=False,
                                        options={"maxiter": 1000})
-    return {k: float(v) for k, v in res.params.items()}
+    assert list(res.params.index) == GJR_NAMES, res.params.index
+    return {k: float(res.params[k]) for k in GJR_NAMES}
 
 
 def _gjr_path(r_pct: pd.Series, params: dict, days: pd.DatetimeIndex) -> pd.Series:
@@ -81,7 +90,7 @@ def _gjr_path(r_pct: pd.Series, params: dict, days: pd.DatetimeIndex) -> pd.Seri
     # Adapted from implied-vol-surface iv/forecast.py garch_paths (single horizon, fixed params)
     from arch import arch_model
 
-    res = arch_model(r_pct.loc[: days[-1]], **GJR).fix(list(params.values()))
+    res = arch_model(r_pct.loc[: days[-1]], **GJR).fix([params[k] for k in GJR_NAMES])
     v = res.forecast(horizon=H, start=days[0], reindex=False).variance
     return np.sqrt(252 * v.sum(axis=1) / H / 1e4).reindex(days)
 
@@ -110,7 +119,7 @@ def rivals(years=range(2016, 2021), hist=None, vix=None, iv=None) -> pd.DataFram
     out, fits = [], {}
     for year in years:
         days = idx[idx.year == year]
-        yh, Xh = _fit_rows(y**2 / 252, X, year)  # mean r^2 over t+1..t+21
+        yh, Xh = fit_rows(y**2 / 252, X, pd.Timestamp(year, 1, 1))  # mean r^2 over t+1..t+21
         b = _ols(Xh, yh, year)
         floor = 0.1 * float(yh.median())  # as gv: a tenth of the median target variance
         har = np.sqrt(252 * np.maximum(X.loc[days].to_numpy() @ b[1:] + b[0], floor))

@@ -4,6 +4,7 @@ import pytest
 
 from lv import rivals as rv
 from lv.targets import rv21
+from lv.testing import assert_causal
 
 YEARS = range(2013, 2016)
 
@@ -47,7 +48,7 @@ def test_iv30_brackets():
 
     def svi(days, vols):
         return pd.DataFrame({"date": d, "T": np.array(days) / 365, "atm_vol": vols,
-                             "converged": True})
+                             "monthly": True, "converged": True})
 
     out = rv.iv30(svi([20, 40], [0.10, 0.20]))
     w = np.interp(30 / 365, [20 / 365, 40 / 365], [0.01 * 20 / 365, 0.04 * 40 / 365])
@@ -85,14 +86,14 @@ def test_purge(monkeypatch):
     # record what the fits actually receive (after the caller's selection)
     monkeypatch.setattr(rv, "_ols", rec_ols)
     monkeypatch.setattr(rv, "_gjr_fit", rec_gjr)
-    real_select = rv._fit_rows
+    real_select = rv.fit_rows
 
-    def rec_select(y, x, year):
-        yy, xx = real_select(y, x, year)
-        seen["scale"].append((year, yy.index.max()))
+    def rec_select(y, x, cutoff):
+        yy, xx = real_select(y, x, cutoff)
+        seen["scale"].append((cutoff.year, yy.index.max()))
         return yy, xx
 
-    monkeypatch.setattr(rv, "_fit_rows", rec_select)
+    monkeypatch.setattr(rv, "fit_rows", rec_select)
     rv.rivals(YEARS, hist=h, vix=vix, iv=iv)
     assert {y for y, *_ in seen["ols"]} == set(YEARS)
     assert {y for y, _ in seen["gjr"]} == set(YEARS)
@@ -136,3 +137,50 @@ def test_rivals_shape():
     y = rv21(h["r"]).reindex(out.index)
     for c in out:
         assert 0.7 < out[c].mean() / y.mean() < 1.3, c
+
+
+def test_fit_rows_boundary():
+    idx = pd.bdate_range("2020-01-01", periods=60)
+    y = pd.Series(1.0, idx)
+    cutoff = idx[40]
+    yy, _ = rv.fit_rows(y, y, cutoff)
+    # row i's target window ends on idx[i + 21]: idx[18] ends the day before cutoff, idx[19] on it
+    assert yy.index.max() == idx[18] and idx[19] not in yy.index
+    yy, _ = rv.fit_rows(y, y, cutoff + pd.Timedelta(hours=1))  # cutoff inside a day: same day ends
+    assert yy.index.max() == idx[19]
+    x = y.copy()
+    x.iloc[3] = np.nan
+    assert idx[3] not in rv.fit_rows(y, x, cutoff)[0].index
+
+
+def test_rivals_causal_within_year():
+    h, vix, iv = _hist()
+    assert_causal(lambda hist, vix, iv: rv.rivals(YEARS, hist=hist, vix=vix, iv=iv),
+                  {"hist": h, "vix": vix, "iv": iv}, "2014-06-13")
+
+
+def test_assert_causal_catches_a_peek():
+    idx = pd.bdate_range("2020-01-01", periods=30)
+    x = pd.Series(np.arange(30.0), idx)
+    with pytest.raises(AssertionError):
+        assert_causal(lambda x: x.shift(-1).to_frame("f"), {"x": x}, idx[10])
+
+
+def test_iv30_prefers_monthly_on_duplicate_t():
+    d = pd.Timestamp("2020-01-02")
+    svi = pd.DataFrame({"date": d, "T": np.array([20, 40, 40]) / 365,
+                        "atm_vol": [0.10, 0.30, 0.20], "monthly": [True, False, True],
+                        "converged": True})
+    w = np.interp(30 / 365, [20 / 365, 40 / 365], [0.01 * 20 / 365, 0.04 * 40 / 365])
+    assert rv.iv30(svi)[d] == pytest.approx(np.sqrt(w / (30 / 365)))
+    assert rv.duplicate_t(svi) == 1
+
+
+def test_gjr_params_in_model_order(monkeypatch):
+    h, _, _ = _hist()
+    r_pct = 100 * h["r"].dropna()
+    prm = rv._gjr_fit(r_pct[r_pct.index < "2013-01-01"], 2013)
+    days = r_pct.index[r_pct.index.year == 2013]
+    shuffled = dict(reversed(list(prm.items())))
+    pd.testing.assert_series_equal(rv._gjr_path(r_pct, prm, days),
+                                   rv._gjr_path(r_pct, shuffled, days))
