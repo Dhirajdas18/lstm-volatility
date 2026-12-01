@@ -285,16 +285,18 @@ def verdict_section() -> str:
     d = _load("verdict")
     if d is None:
         return '<p class="note">The verdict has not been put together yet.</p>'
-    g, f = d["gaps"], d["forecast"]
+    g, b, f = d["gaps"], d["books"], d["forecast"]
     ve, vr = g["vs_every"], g["vs_rv20"]
     st = ve["stretches"]
     first, last = d["months"][0], d["months"][-1]
     headline = (
         f"The filter does not make the option sale worth more than selling every month: over the "
         f"{len(d['months'])} month-ends from {first} to {last} LSTM A’s filter earned "
-        f"{ve['mean']:+.4f}% of the forward price a month less than selling every month "
+        f"{abs(ve['mean']):.4f}% of the forward price a month less than selling every month "
         f"({ve['total']:+.2f}% in all), and implied volatility stays the forecast. It beat the "
-        f"20-day rule by {vr['total']:+.2f}% in all, but that rule is the weaker rival.")
+        f"20-day rule by {vr['total']:+.2f}% in all, almost all of "
+        f"that in 2021–2026, when the 20-day rule "
+        f"earned only {b['2021-2026']['med_rv20']:.4f} a month.")
     names = {"rv20": "20-day", "gjr": "GJR-GARCH", "iv30": "Scaled implied", "lstm_a": "LSTM A",
              "lstm_b": "LSTM B"}
     cell = lambda w, c: (  # noqa: E731
