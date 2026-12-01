@@ -3,6 +3,8 @@
 Adapted from deep-hedging's dh/reports.py. Topics register here as they ship.
 """
 
+import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -1124,8 +1126,17 @@ REPORTS["trade"] = report_trade
 
 CHECK = Path("runs/check.json")
 CHECK_PINS = (*(f"src/lv/{m}.py" for m in (
-    "book", "check", "data", "history", "lstm", "pipeline", "pricing", "reportkit", "reports",
-    "rivals", "score", "targets", "trade")), "uv.lock")
+    "book", "check", "cli", "data", "history", "lstm", "pipeline", "pricing", "reportkit",
+    "reports", "rivals", "score", "targets", "trade")), "uv.lock")
+
+
+def _cache_hits(x, y, years) -> dict:
+    """Per year: LSTM fits already in the cache before walk_forward runs (of grid x seeds)."""
+    from lv import lstm
+
+    return {str(yr): sum((lstm.CACHE / f"{lstm._key(x, y, yr, hd, L, sd, lstm.MAX_EPOCHS,
+                                                      lstm.PATIENCE)}.npz").exists()
+                         for hd, L in lstm.GRID for sd in lstm.SEEDS) for yr in years}
 
 
 def report_check(out_dir: Path, rehearse: bool = False, rule_path: Path = CHECK) -> dict:
@@ -1137,9 +1148,11 @@ def report_check(out_dir: Path, rehearse: bool = False, rule_path: Path = CHECK)
     writes nothing."""
     import json
 
+    import numpy as np
     import pandas as pd
+    import torch
 
-    from lv import book, check, data, history, lstm, pipeline, rivals, score
+    from lv import book, check, data, history, lstm, pipeline, rivals, score, trade
     from lv.targets import rv21
 
     guard = None if rehearse else check.claim(rule_path, {k: Path(k) for k in CHECK_PINS})
@@ -1160,10 +1173,14 @@ def report_check(out_dir: Path, rehearse: bool = False, rule_path: Path = CHECK)
     # fill the median pool, C3); each later year is refitted on all data to the end of the year
     # before, same code and settings.
     old = h[h.index < data.CHECK_START]
-    wf = [lstm.walk_forward(lstm.with_lr2(old[["r", "gap"]]), rv21(old["r"]), A_YEARS)]
+    xy_old = (lstm.with_lr2(old[["r", "gap"]]), rv21(old["r"]))
+    hits = _cache_hits(*xy_old, A_YEARS)
+    wf = [lstm.walk_forward(*xy_old, A_YEARS)]
     new_years = [y for y in years if y > A_YEARS[-1]]
     if new_years:
-        wf.append(lstm.walk_forward(lstm.with_lr2(h[["r", "gap"]]), rv21(h["r"]), new_years))
+        xy_new = (lstm.with_lr2(h[["r", "gap"]]), rv21(h["r"]))
+        hits |= _cache_hits(*xy_new, new_years)
+        wf.append(lstm.walk_forward(*xy_new, new_years))
     fits = {y: f for w in wf for y, f in w.attrs["fits"].items() if y >= pd.Timestamp(start).year}
     fc = rivals.rivals(years, hist=h, vix=mkt["vix"], iv=iv)
     fc["iv30_raw"] = iv.reindex(fc.index)
@@ -1176,6 +1193,13 @@ def report_check(out_dir: Path, rehearse: bool = False, rule_path: Path = CHECK)
     res = pipeline.run_book(bk, bk_buy, fc[["lstm_a", "rv20", "gjr", "iv30_raw"]], bk.index,
                             POOL0, chosen)
     j = json.loads(json.dumps(res["json"]))
+    # Record only: the 2016-20 pool at topic 5's 47 months, as committed in trade.json.
+    cm = pd.DatetimeIndex(committed["series"]["months"])
+    pool = {f: {"ratio": [r4(v) for v in res["ratio"][f].reindex(cm)]
+                == committed["series"]["ratio"][f],
+                "median": [r4(v) for v in trade.median_signal(res["ratio"][f], cm, POOL0,
+                                                              with_median=True)[1]]
+                == committed["series"]["median"][f]} for f in ("lstm_a", "rv20")}
     t, s = res["tests"], res["summ"][f"med_{chosen}"]
     verdict = {**{k: (v if isinstance(v, bool) else r4(v)) for k, v in t.items()},
                "limit": r4(24 * s["mean"]), "reopens": t["p_pass"] and t["t_pass"]
@@ -1189,9 +1213,20 @@ def report_check(out_dir: Path, rehearse: bool = False, rule_path: Path = CHECK)
            "iv30_raw_left_out": [f"{x:%Y-%m-%d}" for x in res["left_out"]],
            "no_ratio": res["no_ratio"],
            "score": {c: {k: r4(v) for k, v in row.items()} for c, row in sb.T.to_dict().items()},
+           "pool_2016_20_equals_topic5": all(all(v.values()) for v in pool.values()),
+           "pool_2016_20_detail": pool,
+           "coverage": {"history_last": f"{h.index[-1]:%Y-%m-%d}",
+                        "close_last": f"{close.index[-1]:%Y-%m-%d}",
+                        "svi_last": f"{svi['date'].max():%Y-%m-%d}",
+                        "vix_last": f"{mkt['vix'].dropna().index[-1]:%Y-%m-%d}",
+                        "forecast_years": list(years)},
+           "versions": {"python": sys.version, "torch": torch.__version__,
+                        "numpy": np.__version__, "pandas": pd.__version__},
+           "lstm_cache_hits_of": len(lstm.GRID) * len(lstm.SEEDS), "lstm_cache_hits": hits,
            "fits": {"stops": _stops(fits, lstm.MAX_EPOCHS), "caps": _caps(fits, lstm.MAX_EPOCHS),
                     "config": {str(y): list(f["config"]) for y, f in fits.items()}}}
 
+    out["iv30_raw_longest_gap"] = out.pop("iv30_raw_longest_fill")  # check.json name
     json.dumps(out, allow_nan=False)  # NaN/inf fail here, in both modes, before any write
     if rehearse:  # Step 2: the shared code reproduces topic 5 exactly
         assert j["months"] == committed["months"] and len(j["months"]) == 47
@@ -1207,8 +1242,6 @@ def report_check(out_dir: Path, rehearse: bool = False, rule_path: Path = CHECK)
             assert v == committed["paired"][k], k
         assert j["side_b"] == {"buy_lstm_a": committed["side_b"]["buy_lstm_a"]}
     else:
-        import os
-
         DOCS.mkdir(parents=True, exist_ok=True)
         tmp = DOCS / "check.json.tmp"  # atomic: a crash never leaves half a file (C8)
         tmp.write_text(json.dumps(out, allow_nan=False), encoding="utf-8")
@@ -1226,7 +1259,11 @@ def report_check(out_dir: Path, rehearse: bool = False, rule_path: Path = CHECK)
         "book months (C1, printed not asserted)": f"{j['n_months']}: {j['months'][0]} to "
         f"{j['months'][-1]}",
         "iv30_raw carried forward (C4, max 5 days)": out["iv30_raw_filled"],
-        "iv30_raw longest gap": out["iv30_raw_longest_fill"],
+        "iv30_raw longest gap": out["iv30_raw_longest_gap"],
+        "data coverage (record)": out["coverage"],
+        "2016-20 pool equals topic 5 (record)": out["pool_2016_20_equals_topic5"],
+        "LSTM fits already cached, per year (of 80)": hits,
+        "versions": out["versions"],
         "iv30_raw days left out of the pool (C4)": out["iv30_raw_left_out"],
         "month-ends out for no ratio (C4)": out["no_ratio"],
         "LSTM A fits (C2)": out["fits"]["stops"],

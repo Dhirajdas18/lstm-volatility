@@ -1,5 +1,8 @@
+import urllib.error
+
 import numpy as np
 import pandas as pd
+import pytest
 
 from lv import history
 
@@ -174,3 +177,21 @@ def test_bhav_days_cache(monkeypatch, tmp_path):
     assert v.isna().sum() == 1 and v.loc["2008-01-03"] == 5.0
     history.bhav_value(days, fetch=fetch, pause=0)
     assert len(calls) == len(days)  # no session days are cached too
+
+
+def test_get_retries_five_times_then_raises(monkeypatch):
+    waits, tries = [], []
+    monkeypatch.setattr(history.time, "sleep", waits.append)
+
+    def down(req, timeout):
+        tries.append(1)
+        raise urllib.error.URLError("down")
+    monkeypatch.setattr(history.urllib.request, "urlopen", down)
+    with pytest.raises(RuntimeError, match="failed 5 times"):
+        history._get("https://example.invalid/x")
+    assert waits == [0, 5, 15, 60, 180] and len(tries) == 5
+
+    def gone(req, timeout):
+        raise urllib.error.HTTPError("u", 404, "nf", {}, None)
+    monkeypatch.setattr(history.urllib.request, "urlopen", gone)
+    assert history._get("https://example.invalid/x") is None

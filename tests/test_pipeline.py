@@ -145,7 +145,7 @@ def test_check_real_mode_end_to_end(tmp_path, monkeypatch):
         return out
 
     monkeypatch.setattr(history, "history", loader(h))
-    monkeypatch.setattr(data, "svi", loader(pd.DataFrame()))
+    monkeypatch.setattr(data, "svi", loader(pd.DataFrame({"date": days})))
     monkeypatch.setattr(data, "market", loader(mkt))
     monkeypatch.setattr(rivals, "iv30", lambda svi: iv)
     monkeypatch.setattr(rivals, "rivals", fake_rivals)
@@ -153,7 +153,11 @@ def test_check_real_mode_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(book, "month_cases", month_cases)
     docs = tmp_path / "docs"
     docs.mkdir()
-    (docs / "trade.json").write_text(json.dumps({"chosen": "lstm_a"}))
+    cm = [f"{d:%Y-%m-%d}" for d in days[days.year < 2021].to_series().groupby(
+        [days[days.year < 2021].year, days[days.year < 2021].month]).max()][12:59]
+    zero = {f: [0.0] * 47 for f in ("lstm_a", "rv20")}
+    (docs / "trade.json").write_text(json.dumps({"chosen": "lstm_a", "series": {
+        "months": cm, "ratio": zero, "median": zero}}))
     monkeypatch.setattr(reports, "DOCS", docs)
     p = tmp_path / "check.json"
     p.write_text(json.dumps({"status": "pending", "chosen": "lstm_a", "pins": _pins()}))
@@ -175,5 +179,12 @@ def test_check_real_mode_end_to_end(tmp_path, monkeypatch):
     assert out["series"]["ratio"]["lstm_a"][k] is None and out["series"]["signal"]["lstm_a"][k] == 0
     assert list(out["rules"]) == ["every", "med_lstm_a", "med_rv20", "med_gjr", "simple_lstm_a"]
     assert printed["pins (sha256 of the bytes this run used)"] == _pins()
+    assert out["coverage"] == {"history_last": "2022-06-30", "close_last": "2022-06-30",
+                               "svi_last": "2022-06-30", "vix_last": "2022-06-30",
+                               "forecast_years": list(range(2016, 2023))}
+    assert out["pool_2016_20_equals_topic5"] is False  # synthetic data, not topic 5's
+    assert set(out["lstm_cache_hits"]) == {str(y) for y in range(2016, 2023)}
+    assert {"python", "torch", "numpy", "pandas"} <= set(out["versions"])
+    assert "iv30_raw_longest_gap" in out and "iv30_raw_longest_fill" not in out
     with pytest.raises(RuntimeError, match="runs once only"):
         reports.report_check(tmp_path, rule_path=p)

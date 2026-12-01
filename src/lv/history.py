@@ -20,6 +20,7 @@ BHAV_URL = ("https://nsearchives.nseindia.com/content/historical/EQUITIES/{d:%Y}
             "cm{d:%d}{mon}{d:%Y}bhav.csv.zip")
 NSE_NAMES = {"s&p cnx nifty", "cnx nifty", "nifty 50"}  # the index was renamed over time
 OHLC = ["open", "high", "low", "close"]
+RETRY_WAITS = (0, 5, 15, 60, 180)  # seconds before each try of an NSE fetch
 # Muhurat trading: the special one-hour Diwali (Laxmi Pujan) session, dropped from the history.
 # Dates: NSE circulars for 2017-2019 (nsearchives.nseindia.com/content/circulars), the Calcutta
 # Stock Exchange notice of 2008-10-15 for 2008; every date is checked against NSE's own equity
@@ -67,9 +68,10 @@ def _save(df: pd.DataFrame, path: Path) -> None:
 
 
 def _get(url: str) -> bytes | None:
-    """One NSE archive file; None on 404 (no such day). Retries other errors 3 times."""
+    """One NSE archive file; None on 404 (no such day). Any other error is tried 5 times in all,
+    waiting up to 3 minutes (a fetch after the once-only claim cannot be rerun), then raises."""
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    for wait in (0, 5, 15):
+    for wait in RETRY_WAITS:
         time.sleep(wait)
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
@@ -80,7 +82,7 @@ def _get(url: str) -> bytes | None:
             err = e
         except OSError as e:
             err = e
-    raise RuntimeError(f"{url} failed 3 times") from err
+    raise RuntimeError(f"{url} failed {len(RETRY_WAITS)} times") from err
 
 
 def _fetch_day(d: pd.Timestamp) -> list[float] | None:
