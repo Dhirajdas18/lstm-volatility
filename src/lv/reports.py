@@ -1065,7 +1065,7 @@ def report_trade(out_dir: Path) -> dict:
                    "tie": bool(tie), "by": by, "qlike_a": qa, "qlike_b": qb},
         "rehearsal": j["rehearsal"],
         "side_b": j["side_b"],
-        "series": j["series"]}), encoding="utf-8")
+        "series": j["series"]}, allow_nan=False), encoding="utf-8")
 
     _plot_trade(rules, ratio[chosen], med[chosen], sig[chosen], chosen, months, out_dir, plots)
     t = pd.DataFrame(summ).T.astype({c: float for c in KEEP_NUM})
@@ -1124,8 +1124,8 @@ REPORTS["trade"] = report_trade
 
 CHECK = Path("runs/check.json")
 CHECK_PINS = (*(f"src/lv/{m}.py" for m in (
-    "book", "check", "data", "history", "lstm", "pipeline", "reportkit", "reports", "rivals",
-    "score", "targets", "trade")), "uv.lock")
+    "book", "check", "data", "history", "lstm", "pipeline", "pricing", "reportkit", "reports",
+    "rivals", "score", "targets", "trade")), "uv.lock")
 
 
 def report_check(out_dir: Path, rehearse: bool = False, rule_path: Path = CHECK) -> dict:
@@ -1192,6 +1192,7 @@ def report_check(out_dir: Path, rehearse: bool = False, rule_path: Path = CHECK)
            "fits": {"stops": _stops(fits, lstm.MAX_EPOCHS), "caps": _caps(fits, lstm.MAX_EPOCHS),
                     "config": {str(y): list(f["config"]) for y, f in fits.items()}}}
 
+    json.dumps(out, allow_nan=False)  # NaN/inf fail here, in both modes, before any write
     if rehearse:  # Step 2: the shared code reproduces topic 5 exactly
         assert j["months"] == committed["months"] and len(j["months"]) == 47
         for k in ("iv30_raw_filled", "iv30_raw_longest_fill", "rehearsal"):
@@ -1206,8 +1207,12 @@ def report_check(out_dir: Path, rehearse: bool = False, rule_path: Path = CHECK)
             assert v == committed["paired"][k], k
         assert j["side_b"] == {"buy_lstm_a": committed["side_b"]["buy_lstm_a"]}
     else:
+        import os
+
         DOCS.mkdir(parents=True, exist_ok=True)
-        (DOCS / "check.json").write_text(json.dumps(out), encoding="utf-8")
+        tmp = DOCS / "check.json.tmp"  # atomic: a crash never leaves half a file (C8)
+        tmp.write_text(json.dumps(out, allow_nan=False), encoding="utf-8")
+        os.replace(tmp, DOCS / "check.json")
         guard.update({"status": "done", "results": {"verdict": verdict,
                                                     "verdict_dated": out["verdict_dated"],
                                                     "months": [j["months"][0], j["months"][-1]],
@@ -1232,6 +1237,7 @@ def report_check(out_dir: Path, rehearse: bool = False, rule_path: Path = CHECK)
         "beside: same tests at each trade's own day's STT (C6)": out["verdict_dated"],
         "beside: side b, bought below-median months": j["side_b"],
         "beside: forecast scores (C7)": "\n" + sb.round(4).to_string(),
+        "pins (sha256 of the bytes this run used)": {k: check.sha(Path(k)) for k in CHECK_PINS},
     }
 
 

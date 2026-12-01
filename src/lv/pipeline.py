@@ -32,7 +32,7 @@ def run_book(bk_sell: pd.DataFrame, bk_buy: pd.DataFrame, fc: pd.DataFrame, mont
     fs = [c for c in fc.columns if c != "iv30_raw"]
     lstms = [f for f in fs if f.startswith("lstm")]
     raw = fc["iv30_raw"]
-    gap = raw[(raw.index >= pool0) & (raw.index <= last)].isna()
+    gap = raw[(raw.index >= pool0) & (raw.index <= last)].isna()  # longest: on [pool0, last] only
     longest = int(gap.groupby((~gap).cumsum()).sum().max()) if len(gap) else 0
     fc = fc.assign(iv30_raw=raw.ffill(limit=FILL_LIMIT))
     after = fc["iv30_raw"].reindex(gap.index).isna()
@@ -73,10 +73,10 @@ def run_book(bk_sell: pd.DataFrame, bk_buy: pd.DataFrame, fc: pd.DataFrame, mont
     tests_dated = trade.rehearsal(rules_d[f"med_{chosen}"], rules_d[f"med_{base}"])  # beside
 
     series = {"months": [f"{x:%Y-%m-%d}" for x in months],
-              "ratio": {f: [round(float(v), 4) for v in ratio[f].reindex(months)] for f in fs},
+              "ratio": {f: [r4(v) for v in ratio[f].reindex(months)] for f in fs},
               "signal": {f: [int(v) for v in sig[f]] for f in fs},
-              "median": {f: [round(float(v), 4) for v in med[f]] for f in fs},
-              "net": {k: [round(float(v), 4) for v in x] for k, x in rules.items()}}
+              "median": {f: [r4(v) for v in med[f]] for f in fs},
+              "net": {k: [r4(v) for v in x] for k, x in rules.items()}}
     return {
         "months": months, "rules": rules, "ratio": ratio, "signal": sig, "median": med,
         "summ": summ, "side_b": side_b, "paired": paired, "tests": tests,

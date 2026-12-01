@@ -91,3 +91,89 @@ def test_muhurat_check_stays_walled(monkeypatch):
     assert out.index.max() < data.CHECK_START and max(asked) < data.CHECK_START
     assert history.MUHURAT.is_monotonic_increasing and history.MUHURAT.year.is_unique
     assert history.MUHURAT[-1] == pd.Timestamp("2026-11-08")
+
+
+def test_check_real_mode_end_to_end(tmp_path, monkeypatch):
+    """The once-only path on synthetic data (2016 to mid-2022, made up here; no loader is
+    called): claim, new-year LSTM call, run_book, strict JSON written atomically, status done."""
+    from lv import book, lstm, rivals
+
+    days = pd.bdate_range("2016-01-01", "2022-06-30")
+    rng = np.random.default_rng(1)
+    r = pd.Series(0.01 * rng.standard_normal(len(days)), days)
+    h = pd.DataFrame({"r": r, "gap": 0.0, "close": 10000 * np.exp(r.cumsum())})
+    mkt = pd.DataFrame({"nifty": h["close"], "vix": 15.0})
+    iv = pd.Series(0.16 + 0.02 * rng.random(len(days)), days)
+    last_jun21 = days[(days.year == 2021) & (days.month == 6)][-1]
+    iv[(iv.index > last_jun21 - pd.Timedelta(days=12)) & (iv.index <= last_jun21)] = np.nan
+    seen, calls = [], []
+
+    def loader(value):
+        def f(guard=None):
+            seen.append(guard["status"])
+            return value
+        return f
+
+    def walk_forward(x, y, years):
+        calls.append(list(years))
+        idx = x.index[x.index.year.isin(list(years))]
+        s = pd.Series(0.15 + 0.01 * rng.random(len(idx)), idx)
+        run = {"epochs": [10, 12], "best_epoch": [5, 6]}
+        s.attrs["fits"] = {y: {"config": (8, 20), **run, "all_runs": {"(8, 20)": run}}
+                           for y in years}
+        return s
+
+    def fake_rivals(years, hist, vix, iv):
+        idx = hist.index[hist.index.year.isin(list(years))]
+        return pd.DataFrame({"rv20": 0.15 + 0.01 * rng.random(len(idx)),
+                             "gjr": 0.15 + 0.01 * rng.random(len(idx)), "iv30": iv.reindex(idx)},
+                            index=idx)
+
+    def month_cases(svi, close, start, end, guard=None):
+        seen.append(guard["status"])
+        d = close.index[(close.index >= pd.Timestamp(start)) & (close.index <= pd.Timestamp(end))]
+        out = []
+        for d0 in pd.Series(d, index=d).groupby([d.year, d.month]).max():
+            exp = d0 + pd.Timedelta(days=30)
+            path = close[(close.index >= d0) & (close.index <= exp)]
+            T = (exp - d0).days / 365
+            t = ((path.index - d0).days / 365).to_numpy()
+            for kind, m in (("call", 1.0), ("put", 0.95)):
+                out.append({"date": d0, "expiry": exp, "kind": kind, "F": path.to_numpy(),
+                            "t": np.r_[t[:-1], T], "T": T, "K": path.iloc[0] * m, "vol": 0.15,
+                            "settle": path.iloc[-1]})
+        return out
+
+    monkeypatch.setattr(history, "history", loader(h))
+    monkeypatch.setattr(data, "svi", loader(pd.DataFrame()))
+    monkeypatch.setattr(data, "market", loader(mkt))
+    monkeypatch.setattr(rivals, "iv30", lambda svi: iv)
+    monkeypatch.setattr(rivals, "rivals", fake_rivals)
+    monkeypatch.setattr(lstm, "walk_forward", walk_forward)
+    monkeypatch.setattr(book, "month_cases", month_cases)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "trade.json").write_text(json.dumps({"chosen": "lstm_a"}))
+    monkeypatch.setattr(reports, "DOCS", docs)
+    p = tmp_path / "check.json"
+    p.write_text(json.dumps({"status": "pending", "chosen": "lstm_a", "pins": _pins()}))
+
+    printed = reports.report_check(tmp_path, rule_path=p)
+
+    assert set(seen) == {"running"}
+    assert calls == [list(range(2016, 2021)), [2021, 2022]]
+    rule = json.loads(p.read_text())
+    assert rule["status"] == "done" and set(rule["results"]["verdict"]) >= {"p", "t", "reopens"}
+
+    def strict(c):
+        raise ValueError(c)
+    out = json.loads((docs / "check.json").read_text(), parse_constant=strict)
+    assert not list(docs.glob("*.tmp"))
+    assert out["months"][0] == "2021-01-29" and out["n_months"] == rule["results"]["n_months"]
+    assert f"{last_jun21:%Y-%m-%d}" in out["no_ratio"]["lstm_a"]
+    k = out["months"].index(f"{last_jun21:%Y-%m-%d}")
+    assert out["series"]["ratio"]["lstm_a"][k] is None and out["series"]["signal"]["lstm_a"][k] == 0
+    assert list(out["rules"]) == ["every", "med_lstm_a", "med_rv20", "med_gjr", "simple_lstm_a"]
+    assert printed["pins (sha256 of the bytes this run used)"] == _pins()
+    with pytest.raises(RuntimeError, match="runs once only"):
+        reports.report_check(tmp_path, rule_path=p)
