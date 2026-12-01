@@ -112,3 +112,20 @@ def test_price_gaps_exact_date():
     fc2 = pd.DataFrame({"m": [0.15]}, index=[d0])
     g2 = pricing.price_gaps(opts, fc2, r).set_index(["kind", "source"])
     assert g2.loc[("put", "m"), "price"] > 0
+
+
+def test_book_error_pairing():
+    m1, m2, m3 = (pd.Timestamp(d) for d in ("2020-01-31", "2020-02-28", "2020-03-31"))
+    rows = []
+    for d, kind, fair, mkt, f in [(m1, "call", 1.0, 1.5, 0.5), (m1, "put", 0.4, 0.3, 0.9),
+                                  (m2, "call", 2.0, 2.0, 2.5), (m2, "put", 1.0, 0.2, 1.0),
+                                  (m3, "call", 1.0, 1.2, 1.1), (m3, "put", 1.0, 1.2, np.nan)]:
+        for src, v in (("fair", fair), ("market", mkt), ("gjr", f)):
+            rows.append({"date": d, "kind": kind, "source": src, "price": v,
+                         "gap_mkt": v - mkt, "gap_fair": v - fair})
+    e = pricing.book_errors(pd.DataFrame(rows), "gjr")
+    assert list(e.columns) == ["e_src", "e_mkt", "diff"]
+    assert list(e.index) == [m1, m2]  # m3 lacks the put for gjr: dropped
+    assert e["e_src"].tolist() == pytest.approx([0.5 + 0.5, 0.5 + 0.0])
+    assert e["e_mkt"].tolist() == pytest.approx([0.5 + 0.1, 0.0 + 0.8])
+    assert e["diff"].tolist() == pytest.approx([0.4, -0.3])

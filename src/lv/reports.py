@@ -850,3 +850,126 @@ def _plot_lstm_b(d, sb, drop_sb, labels, out_dir, plots) -> None:
 
 
 REPORTS["lstm-b"] = report_lstm_b
+
+
+def report_pricing(out_dir: Path) -> dict:
+    """Each forecast's Black-76 price for the monthly book (ATM call and 95% put sold at every
+    month-end 2017-20), against the market price (SVI implied vol) and the fair price (the
+    volatility that followed). Sanity gate first; then the paired-by-month book error."""
+    import json
+
+    import pandas as pd
+
+    from lv import data, history, plots, pricing, score
+
+    h = history.history()
+    svi = data.svi()
+    fc = daily_forecasts(h, svi)
+    opts = pricing.book_options(svi, h["close"], START, END)
+    gaps = pricing.price_gaps(opts, fc, h["r"])
+
+    # Gate first: iv30_raw reads the same surface at 30 days, so its ATM call must sit near market.
+    atm = gaps[(gaps["source"] == "iv30_raw") & (gaps["kind"] == "call")]["gap_mkt"].dropna()
+    gate = {"median_abs_atm_gap_iv30_raw": r4(atm.abs().median()), "limit": 0.15}
+    gate["pass"] = bool(atm.abs().median() <= gate["limit"])
+    DOCS.mkdir(parents=True, exist_ok=True)
+    if not gate["pass"]:
+        (DOCS / "pricing.json").write_text(json.dumps({"gate": gate}), encoding="utf-8")
+        raise RuntimeError(f"sanity gate failed: {gate}")
+
+    # Common sample (P5): both legs priced by every lead forecast; no fill.
+    lead = ["gjr", "iv30", "lstm_a"]
+    px = gaps[gaps["source"].isin(lead)].pivot_table(index="date", columns=["source", "kind"],
+                                                     values="price", dropna=False)
+    months_all = pd.DatetimeIndex(sorted(opts["date"].unique()))
+    ok = px.reindex(months_all).notna().all(axis=1)
+    months, dropped = months_all[ok.values], months_all[~ok.values]
+    n_options = int(2 * len(months))
+    assert (len(months_all), len(months), n_options) == (47, 44, 88), (
+        len(months_all), len(months), n_options)
+    g = gaps[gaps["date"].isin(months)]
+    excluded = {}
+    for c in fc.columns:
+        bad = g[(g["source"] == c) & g["price"].isna()]["date"].unique()
+        if len(bad):
+            excluded[c] = [f"{x:%Y-%m-%d}" for x in sorted(bad)]
+    srcs = [c for c in fc.columns if c not in excluded]
+
+    def legs(src, col, kind, fn=lambda s: s):
+        return float(fn(g[(g["source"] == src) & (g["kind"] == kind)][col]).mean())
+
+    table = {}
+    for s in srcs:
+        e = pricing.book_errors(g, s)
+        assert len(e) == len(months), (s, len(e))
+        table[s] = {
+            "mean_gap_mkt_call": legs(s, "gap_mkt", "call"),
+            "mean_gap_mkt_put": legs(s, "gap_mkt", "put"),
+            "mean_abs_fair_call": legs(s, "gap_fair", "call", abs),
+            "mean_abs_fair_put": legs(s, "gap_fair", "put", abs),
+            "mean_e": float(e["e_src"].mean()), "mean_diff_vs_mkt": float(e["diff"].mean()),
+            "t_vs_mkt": float(score.nw_t(e["diff"], lags=1)),
+            "months_better": int((e["diff"] < 0).sum()),
+        }
+    mkt_e = pricing.book_errors(g, "gjr")["e_mkt"]
+    market = {"mean_e": float(mkt_e.mean()),
+              "mean_gap_fair_call": legs("market", "gap_fair", "call"),
+              "mean_gap_fair_put": legs("market", "gap_fair", "put")}
+
+    book = g.pivot_table(index="date", columns="source", values="price", aggfunc="sum")
+    series = {"months": [f"{x:%Y-%m-%d}" for x in book.index],
+              **{s: [round(float(v), 4) for v in book[s]] for s in ["market", "fair", *srcs]}}
+    (DOCS / "pricing.json").write_text(json.dumps({
+        "n_months_all": len(months_all), "n_months": len(months), "n_options": n_options,
+        "dropped": [f"{x:%Y-%m-%d}" for x in dropped], "excluded_sources": excluded, "gate": gate,
+        "table": {s: {k: (int(v) if k == "months_better" else r4(v)) for k, v in r.items()}
+                  for s, r in table.items()},
+        "market": {k: r4(v) for k, v in market.items()}, "series": series}), encoding="utf-8")
+
+    _plot_pricing(table, market, book, out_dir, plots)
+    t = pd.DataFrame(table).T
+    return {
+        "gate (median |iv30_raw ATM call gap to market|, % of F0; limit 0.15)": gate,
+        "book months, common months, options": (len(months_all), len(months), n_options),
+        "months dropped (a lead forecast missing)": [f"{x:%Y-%m-%d}" for x in dropped],
+        "sources left out (NaN on a common month)": excluded or "none",
+        "market: mean book error vs fair, mean signed gap to fair call, put (% of F0)": {
+            k: round(v, 4) for k, v in market.items()},
+        "per source (gaps and errors in % of F0; t = NW, 1 lag, diff vs market)": "\n" + t.round(
+            4).to_string(),
+    }
+
+
+def _plot_pricing(table, market, book, out_dir, plots) -> None:
+    import matplotlib.pyplot as plt
+
+    labels = {**LABELS, "market": "Market price", "fair": "Fair price"}
+    colors = {"gjr": plots.SERIES[2], "iv30": plots.SERIES[0], "lstm_a": plots.SERIES[4]}
+    s = sorted(table, key=lambda c: table[c]["mean_e"], reverse=True)
+    fig, ax = plt.subplots(figsize=(8, 0.5 * len(s) + 1.6))
+    ax.scatter([table[c]["mean_e"] for c in s], [labels[c] for c in s], s=70, zorder=3,
+               color=[colors.get(c, plots.MUTED) for c in s])
+    ax.axvline(market["mean_e"], color=plots.TEXT, lw=1.2, ls="--",
+               label=f"Market price {market['mean_e']:.3f}")
+    for i, c in enumerate(s):
+        ax.text(table[c]["mean_e"] + 0.004, i + 0.22, f"{table[c]['mean_e']:.3f}", fontsize=9,
+                color=plots.TEXT)
+    ax.set_xlabel("Average miss against the fair price, call plus put, % of the forward price")
+    ax.set_title("How far each price sits from the fair price, 2017–2020")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2))
+    ax.grid(axis="y", visible=False)
+    plots.save(fig, out_dir, "pricing_error")
+
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    for c, col in (("market", plots.TEXT), ("gjr", plots.SERIES[2]), ("iv30", plots.SERIES[0]),
+                   ("lstm_a", plots.SERIES[4])):
+        y = book[c] - book["fair"]
+        ax.plot(book.index, y, color=col, lw=2 if c == "market" else 1.3, label=labels[c])
+    ax.axhline(0, color=plots.MUTED, lw=1)
+    ax.set_ylabel("Call plus put price minus fair price, % of the forward price")
+    ax.set_title("Monthly book price against the fair price, 2017–2020")
+    ax.legend(ncol=4, loc="upper center", bbox_to_anchor=(0.5, -0.1))
+    plots.save(fig, out_dir, "pricing_months")
+
+
+REPORTS["pricing"] = report_pricing

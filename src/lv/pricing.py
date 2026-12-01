@@ -96,3 +96,16 @@ def price_gaps(opts: pd.DataFrame, fc: pd.DataFrame, r: pd.Series, rate: float =
             out.append({"date": o.date, "kind": o.kind, "source": src, "price": v,
                         "gap_mkt": v - p["market"], "gap_fair": v - p["fair"]})
     return pd.DataFrame(out, columns=["date", "kind", "source", "price", "gap_mkt", "gap_fair"])
+
+
+def book_errors(gaps: pd.DataFrame, src: str) -> pd.DataFrame:
+    """Per sale month, the book's error against the fair price, call plus put, in % of F0: e_src
+    for `src`, e_mkt for the market, and diff = e_src - e_mkt. A month where `src` lacks a leg is
+    dropped from all three."""
+    e = gaps.assign(e=gaps["gap_fair"].abs())
+    e = e[e["source"].isin([src, "market"])].groupby(["date", "source"])["e"].sum(min_count=2)
+    out = pd.DataFrame({"e_src": e.xs(src, level="source"),
+                        "e_mkt": e.xs("market", level="source")})
+    out = out.dropna()
+    out["diff"] = out["e_src"] - out["e_mkt"]
+    return out
