@@ -208,19 +208,21 @@ def trade_section() -> str:
     ru, ch, re_, pa = d["rules"], d["choice"], d["rehearsal"], d["paired"]
     c = d["chosen"]
     ok = lambda b: "passed" if b else "failed"  # noqa: E731
+    t2 = lambda v: "—" if v is None else f"{v:.2f}"  # noqa: E731
+    ts = lambda v: "—" if v is None else f"{v:+.2f}"  # noqa: E731
     headline = (
         f"Chosen before the final check: {NAMES[c]}, by after-cost profit of its median rule "
         f"({ch['mean_a']:.4f}% of the forward price a month for LSTM A against {ch['mean_b']:.4f}% "
-        f"for LSTM B; the gap’s t is {pa['a_minus_b']['t']:.2f}, not significant). "
+        f"for LSTM B; the gap’s t is {t2(pa['a_minus_b']['t'])}, not significant). "
         f"Months sold of {d['n_months']}: LSTM A {ru['med_lstm_a']['traded']}, LSTM B "
         f"{ru['med_lstm_b']['traded']}, 20-day {ru['med_rv20']['traded']}. A rehearsal of the "
         f"final check’s three tests on these same months (not the verdict): beat the 20-day "
         f"rule ({re_['diff_mean']:+.4f}, bootstrap p {re_['p']:.2f}) {ok(re_['p_pass'])}; own t "
-        f"of 2 or more ({re_['t']:.2f}) {ok(re_['t_pass'])}; worst fall no deeper "
+        f"of 2 or more ({t2(re_['t'])}) {ok(re_['t_pass'])}; worst fall no deeper "
         f"than 24 months of its mean profit ({re_['fall']:.2f}) {ok(re_['fall_pass'])}.")
     rows = "".join(
         f'<tr{PICK if k == "med_" + c else ""}><th scope="row"><span class="text">{RULES[k]}'
-        f'</span></th><td>{r["traded"]}</td><td>{r["mean"]:+.4f}</td><td>{r["t"]:+.2f}</td>'
+        f'</span></th><td>{r["traded"]}</td><td>{r["mean"]:+.4f}</td><td>{ts(r["t"])}</td>'
         f'<td>{round(r["pos"] * r["n"])}</td><td>{r["worst"]:+.2f}</td><td>{r["fall"]:+.2f}</td>'
         f'<td>{r["mean_dated"]:+.4f}</td></tr>' for k, r in ru.items())
     fs = d["series"]["ratio"]

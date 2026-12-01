@@ -1118,7 +1118,7 @@ def report_trade(out_dir: Path) -> dict:
                    "diff": round(diff, 4), "tie": bool(tie), "by": by, "chosen": chosen},
         "paired": {k: {kk: round(vv, 4) for kk, vv in v.items()} for k, v in paired.items()},
         "rehearsal on the choosing period (not a verdict)": {
-            k: (v if isinstance(v, bool) else round(v, 4)) for k, v in rehearsal.items()},
+            k: (v if isinstance(v, bool) else r4(v)) for k, v in rehearsal.items()},
         "side b (buy below-median months, net)": {
             k: {"traded": v["traded"], "mean": round(v["mean"], 4),
                 "t": None if v["t"] is None else round(v["t"], 4),
