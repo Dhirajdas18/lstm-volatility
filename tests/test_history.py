@@ -54,6 +54,7 @@ def test_official_check():
     bad.iloc[5, bad.columns.get_loc("high")] *= 1.01
     r = history.official_check(y, bad)
     assert not r["ok"] and r["high_max"] > 0.005
+    assert not r["ok_high"] and r["ok_open"] and r["ok_close"] and r["ok_low"]
 
 
 def test_nse_404_is_holiday(monkeypatch, tmp_path):
@@ -87,7 +88,7 @@ def test_history_lake_wins(monkeypatch):
     assert h.index.min() < SPLIT
     assert (h.loc[h.index >= SPLIT, "close"] == lake["close"]).all()
     assert not (h.index[h.index < SPLIT] >= SPLIT).any()
-    assert {"r", "gap"} <= set(h.columns)
+    assert list(h.columns) == ["open", "close", "r", "gap"] and not h.attrs["yahoo_hl_ok"]
 
 
 def test_history_falls_back(monkeypatch):
@@ -100,7 +101,7 @@ def test_history_falls_back(monkeypatch):
     assert not h.attrs["yahoo_ok"] and h.index.min() == lake.index.min()
 
 
-def test_history_falls_back_on_official(monkeypatch):
+def test_history_keeps_yahoo_when_only_high_is_off(monkeypatch):
     y, lake = _frames()
     nse = _nse(y)
     nse["high"] *= 1.01
@@ -108,4 +109,17 @@ def test_history_falls_back_on_official(monkeypatch):
     monkeypatch.setattr(history, "nse_2012", lambda: nse)
     monkeypatch.setattr(history.data, "lake_ohlc", lambda: lake)
     h = history.history()
-    assert h.attrs["check"]["ok"] and not h.attrs["official"]["ok"] and not h.attrs["yahoo_ok"]
+    assert h.attrs["check"]["ok"] and not h.attrs["official"]["ok"]
+    assert h.attrs["official"]["ok_open"] and h.attrs["official"]["ok_close"]
+    assert h.attrs["yahoo_ok"] and h.index.min() < SPLIT  # a bad high alone no longer rejects Yahoo
+
+
+def test_history_falls_back_on_bad_close(monkeypatch):
+    y, lake = _frames()
+    nse = _nse(y)
+    nse["close"] *= 1.01
+    monkeypatch.setattr(history, "yahoo_nifty", lambda *a, **k: y)
+    monkeypatch.setattr(history, "nse_2012", lambda: nse)
+    monkeypatch.setattr(history.data, "lake_ohlc", lambda: lake)
+    h = history.history()
+    assert not h.attrs["yahoo_ok"] and h.index.min() == lake.index.min()

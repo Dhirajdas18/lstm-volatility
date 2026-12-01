@@ -94,36 +94,41 @@ def nse_2012(fetch=_fetch_day, pause=0.4) -> pd.DataFrame:
     return got.sort_index().dropna()
 
 
-def official_check(yahoo: pd.DataFrame, nse: pd.DataFrame) -> dict:
-    """Yahoo OHLC against NSE's own files: per column the median |relative diff| must be
-    < 0.05% and the max < 0.5%."""
-    both = yahoo.index.intersection(nse.index)
-    out = {"common_days": len(both),
-           "only_yahoo": [str(d.date()) for d in yahoo.index[
-               (yahoo.index >= nse.index.min()) & (yahoo.index <= nse.index.max())
-           ].difference(nse.index)],
-           "only_nse": [str(d.date()) for d in nse.index.difference(yahoo.index)]}
-    ok = len(both) > 0
+def _field_diffs(a: pd.DataFrame, b: pd.DataFrame) -> dict:
+    """Per field: median and max |relative diff| on common dates, and a verdict (median < 0.05%,
+    max < 0.5%)."""
+    both = a.index.intersection(b.index)
+    out = {"common_days": len(both)}
     for c in OHLC:
-        diff = (yahoo.loc[both, c] / nse.loc[both, c] - 1).abs()
+        diff = (a.loc[both, c] / b.loc[both, c] - 1).abs()
         out[f"{c}_median"], out[f"{c}_max"] = float(diff.median()), float(diff.max())
-        ok = ok and out[f"{c}_median"] < 0.0005 and out[f"{c}_max"] < 0.005
-    out["ok"] = bool(ok)
+        out[f"ok_{c}"] = bool(len(both) > 0 and out[f"{c}_median"] < 0.0005
+                              and out[f"{c}_max"] < 0.005)
     return out
 
 
 def overlap_check(yahoo: pd.DataFrame, lake: pd.DataFrame) -> dict:
-    """Closes on common dates must agree (median < 0.05%, max < 0.5%); the Yahoo rows before
-    2013 must look like real OHLC (open == previous close on <= 5%, high > low on >= 99%)."""
-    both = yahoo["close"].index.intersection(lake.index)
-    diff = (yahoo.loc[both, "close"] / lake.loc[both, "close"] - 1).abs()
+    """Yahoo against the lake on common dates (2013), per field. Opens must also look real:
+    open == previous close on <= 5% of the Yahoo rows before 2013. The high > low share is
+    reported, not a gate."""
+    out = _field_diffs(yahoo, lake)
+    out["median_diff"], out["max_diff"] = out["close_median"], out["close_max"]
     old = yahoo[yahoo.index < SPLIT]
-    eq = np.isclose(old["open"], old["close"].shift(1))[1:].mean()
-    rng = (old["high"] > old["low"]).mean()
-    out = {"median_diff": float(diff.median()), "max_diff": float(diff.max()),
-           "open_eq_prev_share": float(eq), "range_ok_share": float(rng)}
-    out["ok"] = bool(len(both) > 0 and out["median_diff"] < 0.0005 and out["max_diff"] < 0.005
-                     and eq <= 0.05 and rng >= 0.99)
+    out["open_eq_prev_share"] = float(np.isclose(old["open"], old["close"].shift(1))[1:].mean())
+    out["range_ok_share"] = float((old["high"] > old["low"]).mean())
+    out["ok_open"] = out["ok_open"] and out["open_eq_prev_share"] <= 0.05
+    out["ok"] = out["ok_open"] and out["ok_close"]
+    return out
+
+
+def official_check(yahoo: pd.DataFrame, nse: pd.DataFrame) -> dict:
+    """Yahoo OHLC against NSE's own files, per field (median < 0.05%, max < 0.5%); `ok` needs all
+    four. Also lists dates present in only one source."""
+    out = _field_diffs(yahoo, nse)
+    inside = yahoo.index[(yahoo.index >= nse.index.min()) & (yahoo.index <= nse.index.max())]
+    out["only_yahoo"] = [str(d.date()) for d in inside.difference(nse.index)]
+    out["only_nse"] = [str(d.date()) for d in nse.index.difference(yahoo.index)]
+    out["ok"] = all(out[f"ok_{c}"] for c in OHLC)
     return out
 
 
@@ -138,15 +143,16 @@ def add_returns(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def history() -> pd.DataFrame:
+    """open, close, r, gap. Yahoo rows before 2013 are used only if its opens and closes pass both
+    checks; Yahoo highs and lows never are (one day off in 2012), so high/low are dropped for all
+    years."""
     lake = data.lake_ohlc()
     lake = lake[lake.index >= SPLIT]
     yahoo = yahoo_nifty()
     chk = overlap_check(yahoo, lake)
     off = official_check(yahoo, nse_2012())
-    ok = chk["ok"] and off["ok"]
-    df = lake
-    if ok:
-        df = pd.concat([yahoo[yahoo.index < SPLIT][OHLC], lake])
-    df = add_returns(df[OHLC].sort_index())
-    df.attrs.update(yahoo_ok=ok, check=chk, official=off)
+    ok = all(v[f"ok_{c}"] for v in (chk, off) for c in ("open", "close"))
+    df = pd.concat([yahoo[yahoo.index < SPLIT], lake]) if ok else lake
+    df = add_returns(df[["open", "close"]].sort_index())
+    df.attrs.update(yahoo_ok=ok, yahoo_hl_ok=False, check=chk, official=off)
     return df
