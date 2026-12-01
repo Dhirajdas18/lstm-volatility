@@ -47,7 +47,7 @@ def test_page_builds_and_registers_rivals():
     html = build_html()
     assert "LSTM volatility lab" in html
     assert 'id="c-lstm-a"' in html  # committed docs/data/lstm_a.json renders the section
-    assert {"rivals", "lstm-sim", "lstm-a"} <= set(reports.REPORTS)
+    assert {"rivals", "lstm-sim", "lstm-a", "lstm-debug"} <= set(reports.REPORTS)
 
 
 def test_lake_ohlc_joins_renamed_index(tmp_path, monkeypatch):

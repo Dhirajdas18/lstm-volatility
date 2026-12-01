@@ -142,8 +142,21 @@ def test_cache_key_changes():
     others = [lstm._key(x2, y, 2011, 2, 5, 1, 3, 20), lstm._key(x, y2, 2011, 2, 5, 1, 3, 20),
               lstm._key(x, y, 2012, 2, 5, 1, 3, 20), lstm._key(x, y, 2011, 4, 5, 1, 3, 20),
               lstm._key(x, y, 2011, 2, 6, 1, 3, 20), lstm._key(x, y, 2011, 2, 5, 2, 3, 20),
-              lstm._key(x, y, 2011, 2, 5, 1, 4, 20), lstm._key(x, y, 2011, 2, 5, 1, 3, 50)]
-    assert len({k, *others}) == 9
+              lstm._key(x, y, 2011, 2, 5, 1, 4, 20), lstm._key(x, y, 2011, 2, 5, 1, 3, 50),
+              lstm._key(x, y, 2011, 2, 5, 1, 3, 20, clip=None)]
+    assert len({k, *others}) == 10
+    assert k == lstm._key(x, y, 2011, 2, 5, 1, 3, 20, clip=lstm.CLIP)
+
+
+def test_clip_none_runs():
+    g = np.random.default_rng(0)
+    X = (5 * g.normal(size=(60, 5, 8))).astype(np.float32)  # big inputs + net: grad norm > 1
+    y = np.exp(3 * X[:, -1, 0] / 5) * g.exponential(size=60) ** 2
+    nets = [lstm.train_one(X[:40], y[:40], X[40:], y[40:], 32, 1, max_epochs=5, clip=c)[0]
+            for c in (None, 1.0)]
+    a, b = (n.state_dict() for n in nets)
+    assert all(torch.isfinite(v).all() for v in a.values())
+    assert not all(torch.equal(a[k], b[k]) for k in a)
 
 
 def test_choice_rule(monkeypatch):

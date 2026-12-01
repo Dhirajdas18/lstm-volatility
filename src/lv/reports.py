@@ -400,3 +400,149 @@ def _plot_lstm_a(d, sb, labels, out_dir, plots) -> None:
 
 
 REPORTS["lstm-a"] = report_lstm_a
+
+
+DEBUG_VARIANTS = {  # each one change from the topic-2 baseline (patience 50, clip 1.0, input r)
+    "V1": {"clip": None},
+    "V2": {"lr2": True},
+    "V3": {"grid": [(8, 60), (8, 120), (16, 60), (16, 120)]},
+}
+DEBUG_V4_N = 8000  # diagnostic only: is the gap a data-size limit? never adoptable
+CONFIRM_SEEDS = (20261202, 20261203)
+GATE, TIE, FLOOR_WARN = 1.10, 0.005, 1.05
+
+
+def _sim_case(prm: dict, n: int, seed: int) -> dict:
+    """A simulated GJR-t path: last two whole years, inputs, target, and on those years the true
+    forecast, rv20 and the floor (GJR-t refitted each January on the path's earlier returns)."""
+    import numpy as np
+    import pandas as pd
+
+    from lv import rivals
+    from lv.targets import rv21
+
+    r = rivals.simulate_gjr(prm, n, seed)
+    whole = [yr for yr in sorted(set(r.index.year))
+             if r.index[0] <= pd.Timestamp(yr, 1, 1) and pd.Timestamp(yr, 12, 31) <= r.index[-1]]
+    years = whole[-2:]
+    days = r.index[r.index.year.isin(years)]
+    r_pct = 100 * r
+    floor = pd.concat([rivals._gjr_path(r_pct, rivals._gjr_fit(
+        r_pct[r_pct.index < pd.Timestamp(yr, 1, 1)], yr), days[days.year == yr]) for yr in years])
+    return {"r": r, "y": rv21(r), "years": years, "days": days, "n": n, "seed": seed,
+            "true": rivals._gjr_path(r_pct, prm, days), "floor": floor,
+            "rv20": np.sqrt(252 * (r**2).rolling(20).mean()).loc[days]}
+
+
+def _debug_run(case: dict, spec: dict) -> dict:
+    """LSTM walk-forward on `case` with one settings `spec` (clip / lr2 input / grid), scored on
+    the scoreboard's sample: ratio to the true forecast, gate, and the floor's ratio."""
+    import numpy as np
+    import pandas as pd
+
+    from lv import lstm, score
+    from lv.targets import target_end
+
+    r, y, years = case["r"], case["y"], case["years"]
+    x = r.to_frame("r")
+    if spec.get("lr2"):
+        x = x.assign(lr2=np.log(r**2 + 1e-8))  # squared-return size on a log scale
+    wf = lstm.walk_forward(x, y, years, grid=spec.get("grid", lstm.GRID),
+                           clip=spec.get("clip", lstm.CLIP))
+    start, end = f"{years[0]}-01-01", f"{years[-1]}-12-31"
+    fc = pd.DataFrame({"lstm": wf, **{c: case[c] for c in ("true", "rv20", "floor")}},
+                      index=case["days"])
+    q = score.scoreboard(fc, y, start, end, vs="true")["qlike"]
+    d = fc.loc[start:end].assign(y=y).dropna()
+    d = d[target_end(y.index).reindex(d.index) <= pd.Timestamp(end)]  # scoreboard's sample
+    ratio = float(q["lstm"] / q["true"])
+    return {"ratio": round(ratio, 4), "qlike_lstm": round(float(q["lstm"]), 4),
+            "qlike_true": round(float(q["true"]), 4), "qlike_rv20": round(float(q["rv20"]), 4),
+            "gate": bool(ratio <= GATE and q["lstm"] < q["rv20"]),
+            "median_abs_err": round(float((d["lstm"] / d["true"] - 1).abs().median()), 4),
+            "floor_ratio": round(float(q["floor"] / q["true"]), 4),
+            "configs": {yr: f["config"] for yr, f in wf.attrs["fits"].items()}, "days": len(d),
+            "years": years}
+
+
+def _choose(res: dict) -> str | None:
+    """Among V1-V3 that pass the gate, the lowest ratio; within TIE of it, V1, then V2, then V3."""
+    ok = [v for v in DEBUG_VARIANTS if res[v]["gate"]]
+    if not ok:
+        return None
+    best = min(res[v]["ratio"] for v in ok)
+    return next(v for v in ok if res[v]["ratio"] <= best + TIE)
+
+
+def report_lstm_debug(out_dir: Path) -> dict:
+    """Pre-registered diagnosis of the topic-2 simulation-gate failure, on simulated GJR-t returns
+    only: baseline refit (must reproduce topic 2's ratio), V1-V4 each one change, the GJR-refit
+    floor, the choice rule, and confirmation on two fresh paths made after the choice."""
+    import json
+
+    sim = json.loads((DOCS / "lstm_sim.json").read_text(encoding="utf-8"))
+    prm = sim["params"]  # the 2016 GJR fit topic 2 simulated with; no real data is read here
+    case = _sim_case(prm, SIM_N, SIM_SEED)
+    res = {"baseline": _debug_run(case, {})}
+    assert res["baseline"]["ratio"] == sim["runs"]["50"]["ratio"], (res["baseline"], sim["ratio"])
+    for v, spec in DEBUG_VARIANTS.items():
+        res[v] = _debug_run(case, spec)
+    res["V4"] = _debug_run(_sim_case(prm, DEBUG_V4_N, SIM_SEED), {})
+    floor_ratio = res["baseline"]["floor_ratio"]
+
+    adopted, rule, spec = _choose(res), "adopted", None
+    if adopted:
+        spec = DEBUG_VARIANTS[adopted]
+    else:
+        lowered = [v for v in DEBUG_VARIANTS if res[v]["ratio"] < res["baseline"]["ratio"]]
+        if len(lowered) > 1:  # one lowering variant alone already failed: its "combination" is it
+            spec = {k: s for v in lowered for k, s in DEBUG_VARIANTS[v].items()}
+            res["combination"] = {**_debug_run(case, spec), "of": lowered}
+            if res["combination"]["gate"]:
+                adopted, rule = "+".join(lowered), "combination"
+        if not adopted:
+            rule = "stop"
+    confirm = {}
+    if adopted:  # fresh paths drawn only now, after the choice
+        confirm = {str(s): _debug_run(_sim_case(prm, SIM_N, s), spec) for s in CONFIRM_SEEDS}
+        if not all(c["gate"] for c in confirm.values()):
+            rule = "stop (confirmation failed)"
+    note = (f"floor ratio {floor_ratio} > {FLOOR_WARN}: the {GATE} gate may be out of reach for "
+            "any fitted model; propose re-stating the gate relative to the floor"
+            if rule.startswith("stop") and floor_ratio > FLOOR_WARN else "")
+
+    keep = ("ratio", "qlike_lstm", "qlike_true", "qlike_rv20", "gate", "median_abs_err",
+            "floor_ratio")
+    DOCS.mkdir(parents=True, exist_ok=True)
+    (DOCS / "lstm_debug.json").write_text(json.dumps({
+        **{k: {f: v[f] for f in (*keep, "of") if f in v} for k, v in res.items()},
+        "floor_ratio": floor_ratio, "adopted": adopted if not rule.startswith("stop") else None,
+        "rule": rule, "note": note,
+        "confirm": {s: {f: c[f] for f in keep} for s, c in confirm.items()},
+        "params": prm, "n": SIM_N, "seed": SIM_SEED, "v4_n": DEBUG_V4_N,
+        "years": case["years"], "gate": GATE,
+    }), encoding="utf-8")
+
+    def line(v):
+        return ", ".join(f"{k} {v[k]}" for k in (*keep, "days")) + f", configs {v['configs']}"
+
+    return {
+        "simulation": f"GJR-t (2016 params), n {SIM_N}, seed {SIM_SEED}, scored years "
+                      f"{case['years']}; V4 n {DEBUG_V4_N} scored on its own last two years "
+                      f"{res['V4']['years']}",
+        "baseline (patience 50, clip 1.0, input r, GRID; reproduces topic 2's "
+        f"{sim['runs']['50']['ratio']})": line(res["baseline"]),
+        "V1 no clipping": line(res["V1"]),
+        "V2 inputs r + lr2": line(res["V2"]),
+        "V3 grid hidden {8,16} x look-back {60,120}": line(res["V3"]),
+        f"V4 n {DEBUG_V4_N} (diagnostic only)": line(res["V4"]),
+        **({f"combination of {res['combination']['of']}": line(res["combination"])}
+           if "combination" in res else {}),
+        "floor (GJR-t refit each January) / true, diagnosis path": floor_ratio,
+        "rule applied": rule + (f": {adopted}" if adopted else ""),
+        **{f"confirmation seed {s}": line(c) for s, c in confirm.items()},
+        **({"note": note} if note else {}),
+    }
+
+
+REPORTS["lstm-debug"] = report_lstm_debug
