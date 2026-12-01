@@ -9,7 +9,7 @@ A forecast that is as good as the fair price follows the dark line. Hover for th
 <div class="calc"><div class="calc-controls">
 <label>Compare with <select id="pr-pick">$opts</select></label>
 </div></div>
-<div id="c-pricing" class="sim-chart tall" role="img" aria-label="Call plus put price in % of the forward price each month-end from 2017 to 2020: the fair price, the market price and the picked forecast’s price; all three spike in March 2020"></div>
+<div id="c-pricing" class="sim-chart tall" role="img" aria-label="Call plus put price in % of the forward price each month-end from 2017 to 2020: the fair price, the market price and the picked forecast’s price; the fair price spikes for options sold at the end of February 2020"></div>
 <div class="table-scroll"><table class="data compact">
 <caption>Pricing error on the $n months where every forecast and the market volatility exist ($opts_n options). Miss is the average gap to the fair price, call plus put, in % of the forward price; the market’s own miss is $mkt. Against market is the forecast’s miss minus the market’s, so negative is closer to the fair price; t is its Newey–West t (1 lag), and |t| above 2 would be a clear difference. Gap to market is the signed price gap (forecast minus market): negative means the forecast priced the option cheaper.</caption>
 <thead><tr><th scope="col"><span class="text">Forecast</span></th><th scope="col">Miss</th><th scope="col">Against market</th><th scope="col">t</th><th scope="col">Months closer</th><th scope="col">Call gap to market</th><th scope="col">Put gap to market</th></tr></thead>
