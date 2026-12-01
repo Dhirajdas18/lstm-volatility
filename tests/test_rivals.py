@@ -1,0 +1,138 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from lv import rivals as rv
+from lv.targets import rv21
+
+YEARS = range(2013, 2016)
+
+
+def _hist(seed=0, start="2010-01-01", end="2015-12-31"):
+    rng = np.random.default_rng(seed)
+    idx = pd.bdate_range(start, end)
+    n = len(idx)
+    s = np.empty(n)  # a slowly moving vol so HAR and GJR have something to fit
+    s[0] = 0.01
+    for i in range(1, n):
+        s[i] = np.exp(0.98 * np.log(s[i - 1]) + 0.02 * np.log(0.01) + rng.normal(0, 0.1))
+    r = pd.Series(rng.standard_t(6, n) * s / np.sqrt(1.5), idx)
+    r.iloc[0] = np.nan
+    vix = pd.Series(100 * np.sqrt(252) * s * 1.1, idx)
+    iv = pd.Series(np.sqrt(252) * s * 0.9, idx)
+    iv[iv.index < "2012-01-01"] = np.nan
+    return pd.DataFrame({"r": r}), vix, iv
+
+
+def test_rv21():
+    idx = pd.bdate_range("2020-01-01", periods=60)
+    r = pd.Series(np.where(np.arange(60) % 2, 0.01, -0.01), idx)
+    out = rv21(r)
+    assert np.allclose(out.iloc[:-21], 0.01 * np.sqrt(252))
+    assert out.iloc[-21:].isna().all()  # fewer than 21 later returns
+    assert out.notna().sum() == 60 - 21
+
+
+def test_rv21_uses_next_21_only():
+    idx = pd.bdate_range("2020-01-01", periods=50)
+    r = pd.Series(0.01, idx)
+    r.iloc[10] = 0.05  # in the windows of t = 0..9 only
+    out = rv21(r)
+    assert out.iloc[10] == pytest.approx(0.01 * np.sqrt(252))
+    assert out.iloc[9] > out.iloc[10] and out.iloc[0] > out.iloc[10]
+
+
+def test_iv30_brackets():
+    d = pd.Timestamp("2020-01-02")
+
+    def svi(days, vols):
+        return pd.DataFrame({"date": d, "T": np.array(days) / 365, "atm_vol": vols,
+                             "converged": True})
+
+    out = rv.iv30(svi([20, 40], [0.10, 0.20]))
+    w = np.interp(30 / 365, [20 / 365, 40 / 365], [0.01 * 20 / 365, 0.04 * 40 / 365])
+    assert out[d] == pytest.approx(np.sqrt(w / (30 / 365)))
+    assert np.isnan(rv.iv30(svi([35, 60], [0.10, 0.20]))[d])
+    assert np.isnan(rv.iv30(svi([10, 20], [0.10, 0.20]))[d])
+
+
+def test_k_scale():
+    h, _, _ = _hist()
+    y = rv21(h["r"])
+    k, n = rv.scale_k(y, 1.1 * y, 2014)  # x as vix/100
+    assert k == pytest.approx(1 / 1.1, abs=1e-9) and n > 500
+
+
+def _target_end(idx: pd.DatetimeIndex, last: pd.Timestamp) -> pd.Timestamp:
+    """The date of the 21st trading day after `last`: the end of its target window."""
+    return idx[idx.get_loc(last) + 21]
+
+
+def test_purge(monkeypatch):
+    h, vix, iv = _hist()
+    idx = h.index
+    seen = {"ols": [], "scale": [], "gjr": []}
+    ols, gjr = rv._ols, rv._gjr_fit
+
+    def rec_ols(X, y, year):
+        seen["ols"].append((year, X.index.max(), y.index.max()))
+        return ols(X, y, year)
+
+    def rec_gjr(r_pct, year):
+        seen["gjr"].append((year, r_pct.index.max()))
+        return gjr(r_pct, year)
+
+    # record what the fits actually receive (after the caller's selection)
+    monkeypatch.setattr(rv, "_ols", rec_ols)
+    monkeypatch.setattr(rv, "_gjr_fit", rec_gjr)
+    real_select = rv._fit_rows
+
+    def rec_select(y, x, year):
+        yy, xx = real_select(y, x, year)
+        seen["scale"].append((year, yy.index.max()))
+        return yy, xx
+
+    monkeypatch.setattr(rv, "_fit_rows", rec_select)
+    rv.rivals(YEARS, hist=h, vix=vix, iv=iv)
+    assert {y for y, *_ in seen["ols"]} == set(YEARS)
+    assert {y for y, _ in seen["gjr"]} == set(YEARS)
+    assert len(seen["scale"]) >= 2 * len(YEARS)
+    for year, xmax, ymax in seen["ols"]:
+        start = pd.Timestamp(year, 1, 1)
+        assert xmax == ymax and _target_end(idx, xmax) < start
+    for year, last in seen["scale"]:
+        assert _target_end(idx, last) < pd.Timestamp(year, 1, 1)
+    for year, last in seen["gjr"]:
+        assert last < pd.Timestamp(year, 1, 1)
+
+
+def test_no_leak_end_to_end():
+    h, vix, iv = _hist()
+    base = rv.rivals(YEARS, hist=h, vix=vix, iv=iv)
+    h2, vix2, iv2 = h.copy(), vix.copy(), iv.copy()
+    in_y = h.index.year == 2014
+    h2.loc[in_y, "r"] *= 3  # a different 2014 ...
+    vix2[in_y] *= 2
+    iv2[in_y] *= 2
+    alt = rv.rivals(YEARS, hist=h2, vix=vix2, iv=iv2)
+    f, f2 = base.attrs["fits"], alt.attrs["fits"]
+    for y in (2013, 2014):  # ... leaves every fit for 2013 and 2014 unchanged
+        assert f[y] == f2[y]
+    assert f[2015] != f2[2015]
+    before = base.index < "2014-01-01"
+    pd.testing.assert_frame_equal(base[before], alt[before])
+    first = base.index[base.index.year == 2014][0]  # day one of 2014 knows only its own return
+    assert np.isclose(alt.loc[first, "vix"], 2 * base.loc[first, "vix"])
+
+
+def test_rivals_shape():
+    h, vix, iv = _hist()
+    out = rv.rivals(YEARS, hist=h, vix=vix, iv=iv)
+    assert list(out.columns) == ["rv20", "har", "gjr", "vix", "iv30"]
+    assert out.index.year.min() == 2013 and out.index.year.max() == 2015
+    assert out.notna().all().all() and (out > 0).all().all()
+    assert set(out.attrs["fits"]) == set(YEARS)
+    # each rival lands near the realised level on this synthetic market (vix 1.1x, iv 0.9x raw)
+    y = rv21(h["r"]).reindex(out.index)
+    for c in out:
+        assert 0.7 < out[c].mean() / y.mean() < 1.3, c
