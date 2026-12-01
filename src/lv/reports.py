@@ -195,7 +195,10 @@ def report_lstm_sim(out_dir: Path) -> dict:
     walk-forward on the last two whole years against the true GJR forecast. Topic 2's record runs
     (input r, 5 seeds, patience 20 then 50; both failed the 1.10 gate) are rerun and must match;
     the adopted machinery (inputs r + lr2, 20 seeds) is run on the same path as an illustration.
-    The gate of record is lstm-debug's stage-3 fresh-path mean (docs/data/lstm_debug.json)."""
+    The gate of record is lstm-debug's stage-3 fresh-path mean, read from the committed
+    docs/data/lstm_debug.json. Run order: lstm-sim, then lstm-debug (which reads the committed
+    docs/data/lstm_sim.json for topic 2's record), then lstm-sim again for the gate of record.
+    Needs LV_LAKE_DIR (the 2016 GJR fit comes from real history)."""
     import json
 
     import numpy as np
@@ -300,6 +303,11 @@ REPORTS["lstm-sim"] = report_lstm_sim
 
 
 A_YEARS = range(2016, 2021)  # 2016 is burn-in, never scored
+A_FIRST_RUN = {  # topic 2's committed LSTM A run (commit 11a0f85's lstm_a.json), kept as the record
+    "setup": "inputs r and gap, 5 seeds",
+    "score": {"n": 927.0, "qlike": 0.6365, "rel_to_rv20": 1.1797, "dm_t_vs_gjr": 1.506,
+              "dm_t_vs_iv30": 1.0123},
+    "qlike_by_year": {"2017": 0.3982, "2018": 0.2007, "2019": 0.1534, "2020": 1.8145}}
 
 
 def report_lstm_a(out_dir: Path) -> dict:
@@ -349,11 +357,7 @@ def report_lstm_a(out_dir: Path) -> dict:
                          "n_train": f["n_train"], "n_es": f["n_es"],
                          "es_start": f"{f['es_start']:%Y-%m-%d}"} for yr, f in fits.items()}
     DOCS.mkdir(parents=True, exist_ok=True)
-    old = DOCS / "lstm_a.json"
-    old = json.loads(old.read_text(encoding="utf-8")) if old.exists() else {}
-    first = old.get("first_run") or {  # topic 2's committed run, carried forward unchanged
-        "setup": "inputs r and gap, 5 seeds", "score": old["score"]["lstm_a"],
-        "qlike_by_year": {yr: v["lstm_a"] for yr, v in old["qlike_by_year"].items()}}
+    first = A_FIRST_RUN
     (DOCS / "lstm_a.json").write_text(json.dumps({
         "dates": [f"{x:%Y-%m-%d}" for x in d.index], "rv21": pct(d["y"]),
         **{c: pct(d[c]) for c in fc.columns},
@@ -384,8 +388,8 @@ def report_lstm_a(out_dir: Path) -> dict:
         "qlike by year (mean daily loss)": "\n" + by_year.round(4).to_string(),
         f"first run ({first['setup']}), kept from topic 2": "\n" + "\n".join(
             f"  {k}: {v}" for k, v in first.items() if k != "setup"),
-        "rank of lstm_a by qlike among the 7 forecasts (1 = best)": int(
-            sb["qlike"].rank().loc["lstm_a"]),
+        "rank of lstm_a by qlike among the 6 forecasts, iv30_raw left out (1 = best)": int(
+            sb["qlike"].drop("iv30_raw").rank().loc["lstm_a"]),
         "share of days lstm_a loss < gjr loss, by year": {
             int(k): round(float(v), 3) for k, v in wins.items()},
         f"qlike excluding {int(crash.sum())} days 2020-02-15..2020-05-01 "
@@ -527,7 +531,10 @@ def _choose(res: dict) -> str | None:
 def report_lstm_debug(out_dir: Path) -> dict:
     """Pre-registered diagnosis of the topic-2 simulation-gate failure, on simulated GJR-t returns
     only: baseline refit (must reproduce topic 2's ratio), V1-V4 each one change, the GJR-refit
-    floor, the choice rule, and confirmation on two fresh paths made after the choice."""
+    floor, the choice rule, and confirmation on two fresh paths made after the choice. Reads the
+    committed docs/data/lstm_sim.json (topic 2's record and the simulation parameters), so run it
+    after lstm-sim; lstm-sim in turn reads this report's docs/data/lstm_debug.json. Needs no
+    LV_LAKE_DIR."""
     import json
 
     from lv import lstm

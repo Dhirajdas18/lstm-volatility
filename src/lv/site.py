@@ -78,13 +78,23 @@ def lstm_a_section() -> str:
     headline = (f"LSTM A’s error was {a['rel_to_rv20']:.2f} times the 20-day forecast’s, against "
                 f"{g['rel_to_rv20']:.2f} for GJR-GARCH (t {a['dm_t_vs_gjr']:+.2f} against GJR; "
                 f"{a['dm_t_vs_iv30']:+.2f} against scaled implied).")
-    g = sim["gate_of_record"]
-    simnote = ("Before this run, the fitting was checked on simulated returns whose true "
-               "volatility is known. The first setup missed that check; after three rounds of "
-               f"changes made on simulated data only, LSTM A {'passed' if g['gate'] else 'missed'} "
-               f"it on {g['paths']} fresh simulated paths: its error averaged "
-               f"{g['mean_ratio']:.2f} times the true forecast’s (limit 1.10; a GARCH model "
-               f"refitted on the same paths scored {g['mean_floor_ratio']:.2f}).")
+    g, dbg = sim["gate_of_record"], _load("lstm_debug")
+    fresh = [v["ratio"] for k, v in dbg["stage3"]["fresh"].items() if k != "mean"]
+    over = sorted((r for r in fresh if r > 1.10), reverse=True)
+    r1 = dbg["confirm"]["20261203"]["ratio"]
+    r2 = dbg["stage2"]["fresh"]["mean"]["ratio"]
+    r3 = dbg["stage3"]["seen"]["V7"]["mean"]
+    simnote = (
+        "Before this run, the fitting was checked on simulated returns whose true volatility is "
+        "known, and the pass rule changed after a failure. The first setup missed the check. "
+        "Round 1 required each fresh simulated path to pass on its own, and the squared-return "
+        f"input failed one ({r1:.4f}); the rule was then restated as the mean over 5 fresh paths, "
+        f"and that setup failed it too (mean {r2:.4f}). Round 3 was set to adopt its winner "
+        "whatever the result: twenty random starts, best on 8 seen paths at a mean of "
+        f"{r3:.4f}. On {g['paths']} fresh paths its error averaged {g['mean_ratio']:.4f} times "
+        "the true forecast’s (limit 1.10; a GARCH model refitted on the same paths scored "
+        f"{g['mean_floor_ratio']:.4f}), but {len(over)} of the {g['paths']} paths were above "
+        "1.10 on their own (" + " and ".join(f"{r:.4f}" for r in over) + ").")
     t = lambda v: "—" if v is None else f"{v:+.2f}"  # noqa: E731
     rows = "".join(
         f'<tr{PICK if c == "lstm_a" else ""}><th scope="row"><span class="text">{NAMES[c]}</span>'
@@ -118,8 +128,8 @@ def lstm_b_section() -> str:
                 f"ranking {rank['lstm_b']} of {len(rank)} forecasts "
                 f"(t {b['dm_t_vs_gjr']:+.2f} against GJR; {b['dm_t_vs_iv30']:+.2f} against "
                 f"scaled implied; {b['dm_t_vs_lstm_a']:+.2f} against LSTM A).")
-    copynote = ("Does it just copy implied volatility? Day to day, the logs of LSTM B and the "
-                f"scaled 30-day implied volatility have a correlation of {cp['corr_log']:.2f}. "
+    copynote = ("Does it just copy implied volatility? Over the 927 days, the logs of LSTM B and "
+                f"the scaled 30-day implied volatility have a correlation of {cp['corr_log']:.2f}. "
                 "Where B sits above or below implied, realised volatility moved "
                 f"{cp['b']:.2f} times as far the same way (t {cp['b_nw_t']:+.2f}; 0 would mean "
                 "B’s departures from implied carry no information, 1 that realised follows B).")
@@ -138,15 +148,17 @@ def lstm_b_section() -> str:
         f'<tr><th scope="row"><span class="text">{y}</span></th><td>{f["hidden"]}</td>'
         f'<td>{f["lookback"]}</td><td>{f["median_best_epoch"]:.0f}</td><td>{f["at_cap"]}</td>'
         f'<td>{100 * f["seed_sd"]:.2f}</td></tr>' for y, f in d["fits"].items() if int(y) > 2016)
-    filled = sum(v["iv30"] for y, v in d["filled"].items() if int(y) > 2016)
+    filled = {c: sum(v[c] for y, v in d["filled"].items() if int(y) > 2016)
+              for c in ("iv30", "skew30")}
     opts = "".join(f'<option value="{c}"{" selected" if c == "iv30" else ""}>{NAMES[c]}</option>'
                    for c in ("iv30", "gjr", "lstm_a"))
     keys = ("dates", "rv21", "lstm_b", "lstm_a", "gjr", "iv30")
     return LSTMB.substitute(
         headline=headline, copynote=copynote, opts=opts, rows=rows, droprows=droprows,
         n=f"{b['n']:,.0f}", fitrows=fitrows,
-        filled=(f"{filled} days in 2017–2020 for implied volatility and skew, at most "
-                f"{d['longest_fill']['iv30']} in a row"),
+        filled=(f"{filled['iv30']} days in 2017–2020 for implied volatility and "
+                f"{filled['skew30']} for skew; at most {d['longest_fill']['iv30']} and "
+                f"{d['longest_fill']['skew30']} in a row since 2015"),
         data=json.dumps({k: d[k] for k in keys}), js=LSTMBJS)
 
 
