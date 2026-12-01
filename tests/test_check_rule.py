@@ -47,3 +47,8 @@ def test_claim_dry_run_on_copy(tmp_path):
     check.claim(p, {k: Path(k) for k in CHECK_PINS})
     assert json.loads(p.read_text())["status"] == "running"
     assert _rule()["status"] == "pending"
+
+
+def test_md_names_every_pin():
+    md = Path("runs/check-rule.md").read_text(encoding="utf-8")
+    assert all(f"`{k}`" in md for k in CHECK_PINS)

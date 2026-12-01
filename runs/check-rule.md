@@ -25,6 +25,8 @@ All three hold: the question reopens. Otherwise it stays closed, and the measure
 
 **Crash rule:** the run marks `check.json` as running before reading any 2021 data. A crash leaves it running; there is no automatic retry.
 
-**Pins:** `check.json` holds the sha256 of the code files that produce the numbers and of `uv.lock`; the run refuses to start if any differs.
+**Pins:** `check.json` holds the sha256 of these files, and the run refuses to start if any differs: `src/lv/book.py`, `src/lv/check.py`, `src/lv/cli.py`, `src/lv/data.py`, `src/lv/history.py`, `src/lv/lstm.py`, `src/lv/pipeline.py`, `src/lv/pricing.py`, `src/lv/reportkit.py`, `src/lv/reports.py`, `src/lv/rivals.py`, `src/lv/score.py`, `src/lv/targets.py`, `src/lv/trade.py` and `uv.lock`.
+
+**Read or run but not pinned, and why:** `src/lv/__init__.py` (96 bytes, no numbers); `pyproject.toml` (dependency floors only; the resolved versions are pinned by `uv.lock` and recorded in the run); `docs/data/trade.json` (only `chosen` is used and it is asserted to be lstm_a; the 2016 to 2020 pool comparison against it is a record, not an input); cached LSTM fits (data, covered by the cache-hit counts and the pool reproduction boolean).
 
 Paper only.

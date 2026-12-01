@@ -1,4 +1,5 @@
 import json
+import os
 
 import pandas as pd
 import pytest
@@ -21,6 +22,8 @@ def test_loaders_refuse_unless_running(g):
 def test_default_stays_walled():
     assert data.wall(None) == data.CHECK_START
     assert data.wall({"status": "running"}) is None
+    if not os.environ.get("LV_LAKE_DIR"):
+        pytest.skip("needs the local lake (LV_LAKE_DIR)")
     assert data.market()["nifty"].index.max() < data.CHECK_START
 
 
