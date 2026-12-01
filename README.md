@@ -4,8 +4,9 @@
 [![Lab](https://img.shields.io/badge/lab-live-2a78d6)](https://dhirajdas18.github.io/lstm-volatility/)
 
 An LSTM that forecasts NIFTY volatility over the next 21 trading days, scored out of sample against
-HAR, GARCH, India VIX and option-implied volatility. NIFTY history runs from 2008 (Yahoo ^NSEI to 2012, then the
-NSE archive; Yahoo closes match the archive on the 2013 overlap to under 0.0001%); only derived results are committed, never the raw NSE data.
+HAR, GARCH, India VIX and option-implied volatility. NIFTY history runs from 2013 (NSE archive). Yahoo ^NSEI
+back to 2008 was tested and not used: its closes match the archive on 2013, but against NSE's own
+2012 files one day's high and low (2012-05-31) differ by 0.5% and 0.2%, past the 0.5% / 0.05% limits; only derived results are committed, never the raw NSE data.
 
 **Live lab: [dhirajdas18.github.io/lstm-volatility](https://dhirajdas18.github.io/lstm-volatility/)**: browse each finding's interactive chart and numbers.
 

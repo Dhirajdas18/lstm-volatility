@@ -41,10 +41,46 @@ def test_no_fake_zero_returns():
     assert out["r"].iloc[1] == np.log(121 / 100) and (out["r"].dropna() != 0).all()
 
 
+def _nse(y):
+    return y[(y.index >= "2012-03-01") & (y.index < SPLIT)].copy()
+
+
+def test_official_check():
+    y, _ = _frames()
+    nse = _nse(y)
+    r = history.official_check(y, nse)
+    assert r["ok"] and r["common_days"] == len(nse)
+    bad = nse.copy()
+    bad.iloc[5, bad.columns.get_loc("high")] *= 1.01
+    r = history.official_check(y, bad)
+    assert not r["ok"] and r["high_max"] > 0.005
+
+
+def test_nse_404_is_holiday(monkeypatch, tmp_path):
+    monkeypatch.setattr(history, "DATA", tmp_path)
+    head = ("Index Name,Index Date,Open Index Value,High Index Value,Low Index Value,"
+            "Closing Index Value\n")
+    calls = []
+
+    def fetch(d):
+        calls.append(d)
+        if d == pd.Timestamp("2012-03-02"):
+            return None  # 404
+        return head + "CNX Nifty Junior,x,1,1,1,1\n" + "S&P CNX Nifty,x,10,12,9,11\n"
+
+    out = history.nse_2012(fetch=fetch, pause=0)
+    assert pd.Timestamp("2012-03-02") not in out.index and pd.Timestamp("2012-03-01") in out.index
+    assert out["close"].eq(11).all() and len(out) == len(calls) - 1
+    calls.clear()
+    history.nse_2012(fetch=fetch, pause=0)
+    assert calls == []  # holidays are cached too
+
+
 def test_history_lake_wins(monkeypatch):
     y, lake = _frames()
     y.loc[y.index >= SPLIT, "close"] *= 1.0001  # overlap rows differ slightly
     monkeypatch.setattr(history, "yahoo_nifty", lambda *a, **k: y)
+    monkeypatch.setattr(history, "nse_2012", lambda: _nse(y))
     monkeypatch.setattr(history.data, "lake_ohlc", lambda: lake)
     h = history.history()
     assert h.attrs["yahoo_ok"] and h.index.is_unique
@@ -58,6 +94,18 @@ def test_history_falls_back(monkeypatch):
     y, lake = _frames()
     y["close"] *= 1.01
     monkeypatch.setattr(history, "yahoo_nifty", lambda *a, **k: y)
+    monkeypatch.setattr(history, "nse_2012", lambda: _nse(y))
     monkeypatch.setattr(history.data, "lake_ohlc", lambda: lake)
     h = history.history()
     assert not h.attrs["yahoo_ok"] and h.index.min() == lake.index.min()
+
+
+def test_history_falls_back_on_official(monkeypatch):
+    y, lake = _frames()
+    nse = _nse(y)
+    nse["high"] *= 1.01
+    monkeypatch.setattr(history, "yahoo_nifty", lambda *a, **k: y)
+    monkeypatch.setattr(history, "nse_2012", lambda: nse)
+    monkeypatch.setattr(history.data, "lake_ohlc", lambda: lake)
+    h = history.history()
+    assert h.attrs["check"]["ok"] and not h.attrs["official"]["ok"] and not h.attrs["yahoo_ok"]
