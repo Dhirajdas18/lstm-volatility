@@ -20,11 +20,24 @@ def implied_at(day: pd.DataFrame, days: float, col: str) -> float | None:
     """Total variance `col` (per slice) interpolated linearly in T to `days`, as an annual
     variance; None if no slices lie on both sides."""
     # Adapted from implied-vol-surface iv/forecast.py implied_at
+    v = _at(day, days, col)
+    return None if v is None else v / (days / 365)
+
+
+def _at(day: pd.DataFrame, days: float, col: str) -> float | None:
+    """`col` (per slice) interpolated linearly in T to `days` calendar days; None if no slices
+    lie on both sides (no extrapolation)."""
     d = day.sort_values("T")
     t = days / 365
     if d["T"].min() > t or d["T"].max() < t:
         return None
-    return float(np.interp(t, d["T"], d[col]) / t)
+    return float(np.interp(t, d["T"], d[col]))
+
+
+def _slices(svi: pd.DataFrame) -> pd.DataFrame:
+    """Converged slices, the monthly one kept where a weekly shares its date and T."""
+    return (svi[svi["converged"]].sort_values("monthly", ascending=False)
+            .drop_duplicates(["date", "T"]))
 
 
 def duplicate_t(svi: pd.DataFrame) -> int:
@@ -32,16 +45,28 @@ def duplicate_t(svi: pd.DataFrame) -> int:
     return int(svi[svi["converged"]].duplicated(["date", "T"]).sum())
 
 
+def _per_date(s: pd.DataFrame, col: str, f) -> pd.Series:
+    v = {d: f(day, 30, col) for d, day in s.groupby("date")}
+    out = pd.Series({d: np.nan if x is None else x for d, x in v.items()}, dtype=float)
+    out.index.name = "date"
+    return out
+
+
 def iv30(svi: pd.DataFrame) -> pd.Series:
     """30-calendar-day at-the-money implied vol per date (monthly and weekly slices, converged
     fits; the monthly one kept where two share an expiry); NaN when no slice lies on each side of
     30 days (no extrapolation)."""
-    s = (svi[svi["converged"]].sort_values("monthly", ascending=False)
-         .drop_duplicates(["date", "T"]).assign(w=lambda d: d["atm_vol"] ** 2 * d["T"]))
-    v = {d: implied_at(day, 30, "w") for d, day in s.groupby("date")}
-    out = pd.Series({d: np.nan if x is None else x for d, x in v.items()}, dtype=float)
-    out.index.name = "date"
-    return np.sqrt(out)
+    s = _slices(svi).assign(w=lambda d: d["atm_vol"] ** 2 * d["T"])
+    return np.sqrt(_per_date(s, "w", implied_at))
+
+
+def skew30(svi: pd.DataFrame) -> pd.Series:
+    """30-calendar-day skew per date: each slice's `skew10` interpolated linearly in T to 30 days,
+    on the same slices as iv30 (converged, monthly kept on a shared expiry, NaN without a slice on
+    each side). skew10 = SVI implied vol at log-moneyness k = log(K/F) = -0.1 minus at k = +0.1
+    (implied-vol-surface src/iv/surface.py:330 `skew`, stored by build.py:55): positive when
+    strikes 10% below the forward (puts) are dearer than 10% above, the usual downward skew."""
+    return _per_date(_slices(svi), "skew10", _at)
 
 
 def har_features(daily_var: pd.Series) -> pd.DataFrame:

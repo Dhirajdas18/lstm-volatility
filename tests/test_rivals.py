@@ -204,3 +204,35 @@ def test_simulate_gjr():
     assert abs(res.std_resid.var() - 1) < 0.05
     pd.testing.assert_series_equal(r, rv.simulate_gjr(P2016, 20_000, 20261201))
     assert not r.equals(rv.simulate_gjr(P2016, 20_000, 1))
+
+
+def test_skew30_interp():
+    d = pd.Timestamp("2020-01-02")
+
+    def svi(days, skews):
+        return pd.DataFrame({"date": d, "T": np.array(days) / 365, "skew10": skews,
+                             "monthly": True, "converged": True})
+
+    assert rv.skew30(svi([20, 40], [0.02, 0.04]))[d] == pytest.approx(0.03)
+    assert np.isnan(rv.skew30(svi([35, 60], [0.02, 0.04]))[d])
+    assert np.isnan(rv.skew30(svi([10, 20], [0.02, 0.04]))[d])
+    dup = pd.DataFrame({"date": d, "T": np.array([20, 40, 40]) / 365, "skew10": [0.02, 0.04, 0.9],
+                        "monthly": [True, True, False], "converged": True})
+    assert rv.skew30(dup)[d] == pytest.approx(0.03)  # monthly kept on a shared expiry
+
+
+def test_skew10_reproduced():
+    from lv import data
+
+    try:
+        s = data.svi()
+    except FileNotFoundError as e:
+        pytest.skip(f"implied-vol-surface svi_daily.parquet not available: {e}")
+    row = s[s["converged"]].iloc[1000]
+
+    def iv(k):  # SVI total variance at log-moneyness k = log(K/F), as implied vol
+        x = k - row["m"]
+        w = row["a"] + row["b"] * (row["rho"] * x + np.sqrt(x * x + row["sigma"] ** 2))
+        return np.sqrt(w / row["T"])
+
+    assert row["skew10"] == pytest.approx(iv(-0.1) - iv(0.1), rel=1e-9, abs=1e-12)

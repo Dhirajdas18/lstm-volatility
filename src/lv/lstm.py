@@ -21,10 +21,35 @@ from lv.score import qlike
 
 BATCH, MAX_EPOCHS, PATIENCE, LR, CLIP = 256, 200, 50, 1e-3, 1.0
 GRID = [(8, 20), (8, 60), (16, 20), (16, 60)]  # (hidden, look-back)
-SEEDS = [20261201 + i for i in range(5)]
+SEEDS = [20261201 + i for i in range(20)]  # adopted on simulated paths (docs/data/lstm_debug.json)
+OPTION_COLS = ["vix", "iv30", "skew30"]
 CACHE = Path(__file__).resolve().parents[2] / "data" / "cache" / "lstm"
 # Sources whose edit must invalidate cached fits: this file and the helpers it trains through.
 SOURCES = [Path(__file__).with_name(f) for f in ("lstm.py", "rivals.py", "score.py", "targets.py")]
+
+
+def with_lr2(x: pd.DataFrame) -> pd.DataFrame:
+    """x plus lr2 = log(r^2 + 1e-8): squared-return size on a log scale (NaN where r is NaN)."""
+    return x.assign(lr2=np.log(x["r"] ** 2 + 1e-8))
+
+
+def option_inputs(hist: pd.DataFrame, vix: pd.Series, iv: pd.Series,
+                  skew: pd.Series) -> pd.DataFrame:
+    """LSTM B's inputs on history()'s index: r, gap, lr2, vix = log India VIX, iv30 = log 30-day
+    implied vol, skew30. The three option columns are carried forward from the last known day
+    (no limit, never filled from a later day); rows before the first iv30 value are dropped.
+    attrs["filled"] = {year: {column: days filled}}, attrs["longest_fill"] = {column: longest run
+    of consecutive filled days}."""
+    opt = pd.DataFrame({"vix": np.log(vix.reindex(hist.index)),
+                        "iv30": np.log(iv.reindex(hist.index)),
+                        "skew30": skew.reindex(hist.index)})
+    x = with_lr2(hist[["r", "gap"]]).join(opt.ffill()).loc[opt["iv30"].first_valid_index():]
+    filled = opt.loc[x.index].isna() & x[OPTION_COLS].notna()
+    x.attrs["filled"] = {int(yr): {c: int(v) for c, v in g.sum().items()}
+                         for yr, g in filled.groupby(filled.index.year)}
+    x.attrs["longest_fill"] = {c: int(b.groupby((~b).cumsum()).sum().max())
+                               for c, b in filled.items()}
+    return x
 
 
 def windows(x: pd.DataFrame, y: pd.Series, L: int):
@@ -48,6 +73,8 @@ def split(y: pd.Series, x: pd.DataFrame, cutoff):
     """(train dates, early-stopping dates): fit rows for `cutoff`; es_start = date of the row at
     the 80% position; train = fit rows for es_start (21-day purge); ES = fit rows >= es_start."""
     fy, _ = fit_rows(y, x, pd.Timestamp(cutoff))
+    if not len(fy):
+        return fy.index, fy.index
     es_start = pd.Timestamp(fy.index[int(0.8 * len(fy))]).normalize()
     train = fit_rows(y, x, es_start)[0].index
     return train, fy.index[fy.index >= es_start]
@@ -187,9 +214,16 @@ def walk_forward(x: pd.DataFrame, y: pd.Series, years, grid=GRID, seeds=SEEDS,
         m, s = fit_scaler(x, cut)
         xs = (x - m) / s
         tr, es = split(y, x, cut)
+        es_ref = None  # every config is scored on the first config's ES dates
         for hidden, L in grid:
             X, lab, d = windows(xs, y, L)
             itr, ies, iy = d.isin(tr), d.isin(es), d.year == year
+            if not itr.any() or not ies.any():
+                raise ValueError(f"year {year}, config {(hidden, L)}: empty train ({itr.sum()}) "
+                                 f"or early-stopping ({ies.sum()}) set")
+            es_ref = d[ies] if es_ref is None else es_ref
+            assert d[ies].equals(es_ref), (
+                f"year {year}, config {(hidden, L)}: early-stopping rows differ from {grid[0]}'s")
             assert not np.isnan(lab[itr | ies]).any()
             plan[year, (hidden, L)] = {"yes": lab[ies], "dates": d[iy], "n_train": int(itr.sum()),
                                        "n_es": int(ies.sum()), "es_start": es[0]}

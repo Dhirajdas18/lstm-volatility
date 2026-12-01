@@ -363,12 +363,13 @@ def report_lstm_a(out_dir: Path) -> dict:
         f"stopping, scored years (best epoch = restored weights; cap {lstm.MAX_EPOCHS})": "\n"
         + "\n".join(f"  {k}: {v}" for k, v in _stops(
             {yr: f for yr, f in fits.items() if yr > A_YEARS[0]}, lstm.MAX_EPOCHS).items()),
-        f"runs at the {lstm.MAX_EPOCHS}-epoch cap per year and (hidden, look-back), of 5 seeds; "
+        f"runs at the {lstm.MAX_EPOCHS}-epoch cap per year and (hidden, look-back), of "
+        f"{len(lstm.SEEDS)} seeds; "
         "best_at_cap = best pass was the last": "\n" + "\n".join(
             f"  {yr}: {v}" for yr, v in caps.items()),
         "configs chosen": {yr: f"hidden {v['hidden']}, look-back {v['lookback']}"
                            for yr, v in fitrows.items()},
-        "seed spread (mean over days of the sd of the 5 seeds' vol), by year": {
+        f"seed spread (mean over days of the sd of the {len(lstm.SEEDS)} seeds' vol), by year": {
             yr: v["seed_sd"] for yr, v in fitrows.items()},
     }
 
@@ -409,6 +410,7 @@ DEBUG_VARIANTS = {  # each one change from the topic-2 baseline (patience 50, cl
 }
 DEBUG_V4_N = 8000  # diagnostic only: is the gap a data-size limit? never adoptable
 CONFIRM_SEEDS = (20261202, 20261203)
+SEEDS5 = [20261201 + i for i in range(5)]  # the topic-2 seeds every debug variant but V7 used
 GATE, TIE, FLOOR_WARN = 1.10, 0.005, 1.05
 # Stage 2 (user ruling 2026-12-01): V2 vs V2 at a smaller Adam step, chosen on the three seen
 # paths, then the winner judged once on five fresh paths drawn after the choice.
@@ -462,7 +464,7 @@ def _debug_run(case: dict, spec: dict) -> dict:
     wf = lstm.walk_forward(x, y, years, grid=spec.get("grid", lstm.GRID),
                            clip=spec.get("clip", lstm.CLIP), lr=spec.get("lr", lstm.LR),
                            max_epochs=spec.get("max_epochs", lstm.MAX_EPOCHS),
-                           seeds=spec.get("seeds", lstm.SEEDS))
+                           seeds=spec.get("seeds", SEEDS5))
     start, end = f"{years[0]}-01-01", f"{years[-1]}-12-31"
     fc = pd.DataFrame({"lstm": wf, **{c: case[c] for c in ("true", "rv20", "floor")}},
                       index=case["days"])
@@ -552,7 +554,7 @@ def report_lstm_debug(out_dir: Path) -> dict:
         "machinery": {"variant": s3["adopted"], "inputs": ["r", "lr2"],
                       "lr": m.get("lr", lstm.LR),
                       "max_epochs": m.get("max_epochs", lstm.MAX_EPOCHS),
-                      "seeds": len(m.get("seeds", lstm.SEEDS))},
+                      "seeds": len(m.get("seeds", SEEDS5))},
     }), encoding="utf-8")
 
     def line(v):

@@ -232,3 +232,56 @@ def test_best_epoch_at_cap():
     X, y = g.normal(size=(40, 5, 1)).astype(np.float32), g.exponential(size=40)
     i = lstm.train_one(X, y, X, y, 2, 1, max_epochs=3, patience=50)[1]
     assert i["epochs"] == 3 and 1 <= i["best_epoch"] <= 3
+
+
+def test_with_lr2():
+    x = pd.DataFrame({"r": [0.01, np.nan, 0.0]})
+    out = lstm.with_lr2(x)
+    assert out["lr2"].iloc[0] == pytest.approx(np.log(1e-4 + 1e-8))
+    assert np.isnan(out["lr2"].iloc[1]) and out["lr2"].iloc[2] == pytest.approx(np.log(1e-8))
+    assert lstm.SEEDS == [20261201 + i for i in range(20)]
+
+
+def test_option_inputs_ffill_only():
+    idx = pd.bdate_range("2014-12-24", periods=12)  # idx[3:6] in 2014
+    hist = pd.DataFrame({"open": 1.0, "close": 1.0, "r": np.linspace(0.01, 0.02, 12),
+                         "gap": 0.001}, idx)
+    vix = pd.Series(np.arange(10.0, 22.0), idx)
+    iv = pd.Series(np.linspace(0.1, 0.2, 12), idx)
+    iv.iloc[:3] = np.nan  # first iv30 value on idx[3]
+    skew = pd.Series(np.linspace(0.01, 0.05, 12), idx)
+    d = idx[6]
+    vix[d], skew[d] = np.nan, np.nan
+    iv = iv.drop(d)  # a missing day, not just a NaN
+    x = lstm.option_inputs(hist, vix, iv, skew)
+    assert list(x.columns) == ["r", "gap", "lr2", "vix", "iv30", "skew30"]
+    assert x.index[0] == idx[3] and x.index.equals(idx[3:])
+    prev = idx[5]
+    assert x.loc[d, "vix"] == np.log(vix[prev])
+    assert x.loc[d, "iv30"] == np.log(iv[prev])
+    assert x.loc[d, "skew30"] == skew[prev]
+    assert x.attrs["filled"] == {2014: {"vix": 0, "iv30": 0, "skew30": 0},
+                                 2015: {"vix": 1, "iv30": 1, "skew30": 1}}
+    assert x.attrs["longest_fill"] == {"vix": 1, "iv30": 1, "skew30": 1}
+    later = idx[7:]
+    vix2, iv2, skew2 = vix.copy(), iv.copy(), skew.copy()
+    vix2[later], iv2[later], skew2[later] = 99.0, 0.9, 0.9
+    y = lstm.option_inputs(hist, vix2, iv2, skew2)
+    pd.testing.assert_frame_equal(x.loc[:d], y.loc[:d])
+
+
+def test_equal_es_rows():
+    x, y = data3()
+    x.loc[x.index[450], "gap"] = np.nan  # in 2012's ES rows: drops 5 windows at L 5, 10 at L 10
+    run = {"seeds": [1], "max_epochs": 1, "workers": 1, "cache": None}
+    with pytest.raises(AssertionError, match="2012.*early-stopping"):
+        lstm.walk_forward(x, y, [2012], grid=[(2, 5), (2, 10)], **run)
+
+
+def test_empty_split_raises():
+    x, y = data3()
+    run = {"seeds": [1], "max_epochs": 1, "workers": 1, "cache": None}
+    with pytest.raises(ValueError, match=r"2010.*\(2, 5\)"):
+        lstm.walk_forward(x, y, [2010], grid=[(2, 5)], **run)
+    with pytest.raises(ValueError, match=r"2011.*\(2, 400\)"):  # look-back longer than the data
+        lstm.walk_forward(x, y, [2011], grid=[(2, 400)], **run)
