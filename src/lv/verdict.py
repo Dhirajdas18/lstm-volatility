@@ -43,7 +43,8 @@ def verdict(docs: Path) -> dict:
         lo, hi = int(g.argmin()), int(g.argmax())
         out["gaps"][key] = {
             "running": np.round(np.cumsum(g), 5).tolist(), "total": float(g.sum()),
-            "mean": float(g.mean()), "ahead": float((g > 0).mean()),
+            "mean": float(g.mean()), "ahead": int((g > 0).sum()), "behind": int((g < 0).sum()),
+            "level": int((g == 0).sum()),
             "worst": {"month": months[lo], "value": float(g[lo])},
             "best": {"month": months[hi], "value": float(g[hi])},
             "stretches": {}}

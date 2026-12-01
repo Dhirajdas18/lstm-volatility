@@ -35,3 +35,8 @@ def test_stretches_add_up(v):
 
 def test_round_trip(v):
     assert json.loads(json.dumps(v)) == v
+
+
+def test_ahead_behind_level_add_up(v):
+    for g in v["gaps"].values():
+        assert g["ahead"] + g["behind"] + g["level"] == 117

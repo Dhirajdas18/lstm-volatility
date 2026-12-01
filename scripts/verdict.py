@@ -21,8 +21,10 @@ def main() -> None:
         print(f"book mean {p}, % a month: " + ", ".join(f"{r} {m:+.4f}" for r, m in b.items()))
     for key, g in v["gaps"].items():
         print(f"LSTM A filter {key}: {len(v['months'])} months, mean {g['mean']:+.4f}% a month, "
-              f"total {g['total']:+.2f}%, ahead in {g['ahead']:.0%}, worst {g['worst']['month']} "
-              f"{g['worst']['value']:+.3f}, best {g['best']['month']} {g['best']['value']:+.3f}")
+              f"total {g['total']:+.2f}%, ahead/behind/level "
+              f"{g['ahead']}/{g['behind']}/{g['level']} of {len(v['months'])}, "
+              f"worst {g['worst']['month']} {g['worst']['value']:+.3f}, "
+              f"best {g['best']['month']} {g['best']['value']:+.3f}")
         for lab, s in g["stretches"].items():
             print(f"  {lab}: {s['n']} months, sum {s['sum']:+.2f}%, mean {s['mean']:+.4f}")
     for p, t in v["forecast"].items():
