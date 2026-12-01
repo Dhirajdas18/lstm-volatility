@@ -14,7 +14,7 @@ one day (2012-05-31) was off by 0.5% against NSE; only derived results are commi
 
 - [x] NIFTY history, the 21-day volatility target, and the five rival forecasts scored on 2017–2020
 - [x] LSTM forecaster from price history only, fitted yearly walk-forward
-- [ ] LSTM with option-market inputs (India VIX, implied volatility)
+- [x] LSTM with option-market inputs (India VIX, implied volatility)
 - [ ] Forecast error measured as a Black–Scholes option-pricing error
 - [ ] Trading implied versus forecast volatility, and choosing the model
 - [ ] The final check on 2021–2026, run once
@@ -66,17 +66,43 @@ simulated returns only; no 2017–2020 result was looked at to choose them.
 
 - **LSTM A came second of the six forecasts, behind GJR-GARCH.** QLIKE 0.526, 0.98 times the 20-day forecast's, against GJR-GARCH 0.411 (0.76 times), the 20-day 0.540 and scaled implied 0.557; only unscaled implied, shown for reference, also scored lower (0.515). Diebold–Mariano t is +1.26 against GJR and −0.23 against scaled implied, both under 2, so neither gap is significant.
 - **The first run, kept for the record, scored worse and missed its simulation check.** With inputs return and gap only and five random starts, LSTM A scored QLIKE 0.637, 1.18 times the 20-day forecast's (t +1.51 against GJR, +1.01 against scaled implied); by year 0.398, 0.201, 0.153 and 1.815 for 2017 to 2020. On 4,000 simulated GJR-t days with the 2016 GJR parameters, that setup's QLIKE on the last two years was 1.23 times the true GJR forecast's at a patience of 20 passes and 1.21 times at 50 (limit 1.10); both reproduce on rerun. Three rounds of changes followed, judged on simulated data only: the twenty-start LSTM with the squared-return input passed on 5 fresh simulated paths, its error averaging 1.05 times the true forecast's, against 1.01 for GJR-GARCH refitted each January on the same paths; single paths ranged from 0.82 to 1.26. On the first simulated path it scores 1.07, and its forecasts move more like the truth there (day-to-day sd of log change 0.0518 against the true 0.0530, from 0.0446).
-- **The crash and 2017 still cost the most.** Error by year, LSTM A against GJR: 2017 0.357 against 0.284, 2018 0.219 against 0.193, 2019 0.164 against 0.143, 2020 1.382 against 1.036. Its 2020 forecasts averaged 0.72 times realised volatility and peaked at 37.4% a year, against a realised peak of 88.4% and GJR's 104.7%; in 2017 they averaged 1.59 times realised. Without 2020-02-15 to 2020-05-01 (48 days) its QLIKE is 0.245, 0.93 times the 20-day's, against GJR 0.222.
+- **The crash and 2017 still cost the most.** Error by year, LSTM A against GJR: 2017 0.357 against 0.284, 2018 0.219 against 0.193, 2019 0.164 against 0.143, 2020 1.38 against 1.036. Its 2020 forecasts averaged 0.71 times realised volatility and peaked at 37.4% a year, against a realised peak of 88.4% and GJR's 104.7%; in 2017 they averaged 1.59 times realised. Without 2020-02-15 to 2020-05-01 (48 days) its QLIKE is 0.245, 0.93 times the 20-day's, against GJR 0.222.
 - **It lost to GJR on most days in three of the four years.** LSTM A's daily loss was below GJR's on 11.6% of days in 2017, 40.4% in 2018, 25.7% in 2019 and 51.5% in 2020.
 - **The larger network won each year, though the 200-pass cap stopped 41 of 80 smaller-network runs in 2018–19; the twenty starts sat 0.89 to 1.57 points apart.** 16 memory units were chosen for every year from 2016 to 2020, reading 60 days except in 2018 (20 days). In 2018 and 2019, 41 of the 80 runs of the 8-unit sizes (16, 9, 8 and 8 of 20 per size and year) reached the 200-pass cap before early stopping could act, 2 of them with their best pass at the cap; in 2017 none reached it and in 2020 one did. The twenty starts' forecasts sat on average 0.89, 1.33, 1.24 and 1.57 points of volatility apart in 2017 to 2020. 9 of the 80 runs of the chosen sizes in 2017 to 2020 hit the cap (53 of all 320 runs).
+
+### 3. LSTM B, which also reads VIX, implied volatility and skew, came last of seven; it moves little with implied volatility, and no gap is significant
+
+<a href="docs/img/lstm_b_time.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/lstm_b_time.png"><img src="docs/img/lstm_b_time.gif" alt="NIFTY's realised volatility over the next 21 days in black against LSTM B and the 30-day implied volatility, 2017 to 2020; LSTM B is flat near 16% a year through 2017 and peaks near 22% in the March 2020 crash while realised volatility reaches 88%" width="720"></picture></a>
+
+<a href="docs/img/lstm_b_drop.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/lstm_b_drop.png"><img src="docs/img/lstm_b_drop.gif" alt="Forecast error of LSTM B and of LSTM B refitted without some of its inputs, 2017 to 2020: history only 0.668, LSTM B 0.831, without VIX 0.863, without implied 0.871, without skew 0.883; GJR-GARCH 0.411 and LSTM A 0.526 marked" width="720"></picture></a>
+
+LSTM B is LSTM A with three more daily inputs from the option market: the log of India VIX, the log of the
+30-day at-the-money implied volatility, and the 30-day skew (implied volatility 10% below the forward minus 10%
+above it, so positive when downside options are dearer), all from the implied-vol-surface table. Option data
+starts on 2015-01-02, so B's rows start there and the 2016 fit learns from 2015 alone. On days with no option
+reading, the last known value is carried forward (never a later one): 15, 20, 3 and 0 days of implied volatility
+and skew in 2017 to 2020, at most 5 in a row; VIX has no gaps. The training setup, sizes, twenty starts and
+choice rule are LSTM A's, fixed before any of B's results were seen, and B is scored on the same 927 days. To
+see what the option inputs add, B is refitted from scratch four more times: without all three (history only,
+on B's 2015-on rows) and without each one in turn. A last check asks whether B just copies implied volatility:
+the regression of log realised minus log implied on log B minus log implied (slope near 0: B's departures from
+implied carry no information), with a Newey–West t (21 lags).
+
+- **LSTM B came last of the seven forecasts.** QLIKE 0.831, 1.54 times the 20-day forecast's, against GJR-GARCH 0.411, LSTM A 0.526, the 20-day 0.540 and scaled implied 0.557. Diebold–Mariano t is +1.52 against GJR, +0.99 against scaled implied and +1.48 against LSTM A, all under 2, so no gap is significant.
+- **No option input helped significantly; dropping all three scored lower.** Refitted without all three option inputs (history only, on B's 2015-on rows), QLIKE is 0.668 (t −1.76 against full B). Without VIX it is 0.863 (t +1.16), without implied volatility 0.871 (+1.51), without skew 0.883 (+0.48). Each single drop scored worse than full B and the history-only refit better, but none of these t reach 2.
+- **B does not just copy implied volatility, and its departures from it carry no significant information.** The daily logs of B and scaled implied volatility have a correlation of 0.148. In the regression, the slope is 0.079 with t 0.98 (n 927).
+- **2017 and the crash cost the most.** Error by year, LSTM B against GJR: 2017 0.529 against 0.284, 2018 0.166 against 0.193, 2019 0.180 against 0.143, 2020 2.475 against 1.036; 2018 is the one year B beat both GJR and LSTM A (0.219). Its 2017 forecasts stayed between 16.29% and 16.58% a year, 1.82 times realised on average: in the 2017 fit, trained on 328 days of 2015–16, the median start kept its weights from the first pass. In 2020 its forecasts averaged 0.56 times realised and peaked at 21.6% a year, against a realised peak of 88.4%. Without 2020-02-15 to 2020-05-01 (48 days) its QLIKE is 0.302, 1.14 times the 20-day's, against GJR 0.222.
+- **B trained on far fewer days than A.** Training rows for 2017 to 2020 were 328, 486, 722 and 877, against 1,656 to 2,245 for LSTM A. The chosen size was 8 memory units reading 20 days in 2017 and 2019, and 16 reading 60 in 2018 and 2020. None of the 80 runs of the chosen sizes hit the 200-pass cap (4 of all 320 runs did); the median kept pass was 1, 53, 30.5 and 57.5 for 2017 to 2020.
 
 ## Quick start
 
 ```bash
 uv sync
-uv run lv report rivals         # topics: rivals, lstm-sim, lstm-a
+uv run lv report rivals         # topics: rivals, lstm-sim, lstm-a, lstm-debug, lstm-b
 uv run lv report lstm-sim       # LSTM check on simulated returns: about 190 s
 uv run lv report lstm-a         # LSTM A walk-forward: about 410 s on a 12-core Mac, seconds once cached
+uv run lv report lstm-debug     # the training-setup check on simulated returns: about an hour
+uv run lv report lstm-b         # LSTM B and its four drop-input refits: about 380 s, seconds once cached
 uv run python scripts/build_site.py
 uv run pytest
 ```
@@ -91,7 +117,7 @@ Data is read locally and never committed: set `LV_LAKE_DIR` to the NSE lake fold
 - `src/lv/history.py`: NIFTY daily history from 2008 (the lake from 2013, Yahoo before it once it matches NSE's files), checked day by day against NSE's trading calendar, with Diwali Muhurat sessions left out.
 - `src/lv/targets.py`: the 21-day realised-volatility target and its window end.
 - `src/lv/rivals.py`: the five yearly walk-forward forecasts (20-day, HAR, GJR-GARCH, India VIX, 30-day implied).
-- `src/lv/lstm.py`: LSTM A: windows, train-only scaler, purged early-stopping split, seeded training, and the yearly walk-forward over sizes and starts with an on-disk cache.
+- `src/lv/lstm.py`: LSTM A and B: B's option inputs carried forward over gaps, windows, train-only scaler, purged early-stopping split, seeded training, and the yearly walk-forward over sizes and starts with an on-disk cache.
 - `src/lv/score.py`: QLIKE, the Newey–West t and the common-sample scoreboard.
 - `src/lv/testing.py`: a shared check that no forecast changes when data after its date changes.
 - `src/lv/reports.py`: one report per topic, printing every number the README quotes.

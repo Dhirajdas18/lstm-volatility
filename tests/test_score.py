@@ -56,3 +56,23 @@ def test_scoreboard_vs_other_baseline():
     sb = scoreboard(fc, y, "2017-01-01", "2020-12-31", vs="gjr")
     assert list(sb.columns) == ["n", "qlike", "rel_to_rv20", "dm_t_vs_gjr"]
     assert np.isnan(sb.loc["gjr", "dm_t_vs_gjr"]) and sb.loc["iv30", "dm_t_vs_gjr"] < 0
+
+
+def test_copy_test_slope_t():
+    """Slope equals OLS; with 0 lags the Newey-West t equals the White (HC0) t of the slope."""
+    import numpy as np
+
+    from lv.reports import _copy_test
+
+    rng = np.random.default_rng(0)
+    iv = np.exp(rng.normal(-1.8, 0.2, 500))
+    f = iv * np.exp(rng.normal(0, 0.1, 500))
+    y = iv * np.exp(0.5 * np.log(f / iv) + rng.normal(0, 0.1 + 0.2 * np.abs(np.log(f / iv)), 500))
+    c = _copy_test(y, f, iv, lags=0)
+    X, Y = np.log(f / iv), np.log(y / iv)
+    b, a = np.polyfit(X, Y, 1)
+    xc, e = X - X.mean(), Y - a - b * X
+    se = np.sqrt((xc**2 * e**2).sum()) / (xc @ xc)
+    assert np.isclose(c["b"], b) and np.isclose(c["a"], a)
+    assert np.isclose(c["b_nw_t"], b / se)
+    assert np.isclose(c["corr_log"], np.corrcoef(np.log(f), np.log(iv))[0, 1])

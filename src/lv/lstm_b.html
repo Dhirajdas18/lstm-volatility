@@ -1,0 +1,26 @@
+<h3>LSTM B against what NIFTY then did</h3>
+<p class="note">How to read it: the dark line is how jumpy NIFTY actually was over the 21 trading days after
+each date (volatility, in % a year). The red line is LSTM B, the same small neural network as LSTM A but also
+reading the option market: India VIX, the 30-day implied volatility and the 30-day skew (how much dearer
+downside options are than upside ones). The other coloured line is the picked forecast. Each forecast was made
+on that date, before those days happened. A good forecast hugs the dark line. Hover for the day’s numbers.</p>
+<p class="note"><strong>$headline</strong></p>
+<p class="note">$copynote</p>
+<div class="calc"><div class="calc-controls">
+<label>Compare with <select id="lb-pick">$opts</select></label>
+</div></div>
+<div id="c-lstm-b" class="sim-chart tall" role="img" aria-label="NIFTY’s realised volatility over the next 21 days against LSTM B and the picked forecast, 2017 to 2020"></div>
+<div class="table-scroll"><table class="data compact">
+<caption>Forecast error on the $n days where every forecast and the realised value exist. Error is QLIKE (lower is better), also shown against the 20-day forecast’s. A positive t means the forecast loses to GJR-GARCH, to the scaled 30-day implied volatility or to LSTM A; |t| above 2 would be a clear difference.</caption>
+<thead><tr><th scope="col"><span class="text">Forecast</span></th><th scope="col">Error</th><th scope="col">Against 20-day</th><th scope="col">t against GJR</th><th scope="col">t against implied</th><th scope="col">t against LSTM A</th></tr></thead>
+<tbody>$rows</tbody></table></div>
+<div class="table-scroll"><table class="data compact">
+<caption>What each option input adds: LSTM B refitted from scratch without some of its inputs, on the same days. “History only” keeps B’s shorter 2015-on data but drops all three option inputs. A positive t means the refit loses to the full LSTM B.</caption>
+<thead><tr><th scope="col"><span class="text">Refit</span></th><th scope="col">Error</th><th scope="col">Against 20-day</th><th scope="col">t against LSTM B</th></tr></thead>
+<tbody>$droprows</tbody></table></div>
+<div class="table-scroll"><table class="data compact">
+<caption>Each January LSTM B is refitted like LSTM A: four sizes, twenty random starts each, the size with the lowest error on the last fifth of the fit years kept. Option data starts in 2015, so the 2016 fit learns from 2015 alone. Best pass is the median of the twenty runs; spread is how far their forecasts sit apart, in % a year. Days with no option reading carry the last known value ($filled).</caption>
+<thead><tr><th scope="col"><span class="text">Forecast year</span></th><th scope="col">Memory size</th><th scope="col">Days read</th><th scope="col">Best pass</th><th scope="col">Runs at cap 200</th><th scope="col">Spread</th></tr></thead>
+<tbody>$fitrows</tbody></table></div>
+<script id="lv-lstm-b" type="application/json">$data</script>
+<script>$js</script>

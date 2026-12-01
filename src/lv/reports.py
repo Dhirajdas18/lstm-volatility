@@ -670,3 +670,188 @@ def _stage(path, n: int, variants: dict, seen_seeds, fresh_seeds, title: str,
 
 
 REPORTS["lstm-debug"] = report_lstm_debug
+
+
+B_DROPS = {"b_hist": ["vix", "iv30", "skew30"], "b_no_vix": ["vix"], "b_no_iv30": ["iv30"],
+           "b_no_skew30": ["skew30"]}  # drop-input refits: B's inputs minus these columns
+
+
+def _copy_test(y, f, iv, lags: int = 21) -> dict:
+    """corr(log f, log iv), and OLS log y - log iv = a + b (log f - log iv) + e with the slope's
+    Newey-West t (`lags`). b > 0 with t >= 2: f's departures from iv carry information."""
+    import numpy as np
+
+    from lv import score
+
+    ly, lf, li = np.log(y), np.log(f), np.log(iv)
+    X, Y = np.asarray(lf - li, float), np.asarray(ly - li, float)
+    xc = X - X.mean()
+    b = float(xc @ (Y - Y.mean()) / (xc @ xc))
+    a = float(Y.mean() - b * X.mean())
+    e = Y - a - b * X
+    # Slope's influence terms x_c*e_t/mean(x_c^2) average exactly 0 under OLS; nw_t demeans its
+    # input, so nw_t(b + influence) = b / (Newey-West standard error of b).
+    t = score.nw_t(b + xc * e / np.mean(xc**2), lags)
+    return {"corr_log": float(np.corrcoef(lf, li)[0, 1]), "a": a, "b": b, "b_nw_t": float(t),
+            "n": len(X)}
+
+
+def report_lstm_b(out_dir: Path) -> dict:
+    """LSTM B (A's inputs plus log India VIX, log 30-day implied vol and 30-day skew, carried
+    forward over gaps; rows from 2015), refit every January 2016-2020 with A's machinery, scored
+    on 2017-2020 with DM t vs GJR, scaled implied and LSTM A; four drop-input refits; the copy
+    test of B against the scaled 30-day implied vol."""
+    import json
+    import time
+
+    import numpy as np
+    import pandas as pd
+
+    from lv import data, history, lstm, plots, rivals, score
+    from lv.targets import rv21, target_end
+
+    h = history.history()
+    y = rv21(h["r"])
+    svi = data.svi()
+    x = lstm.option_inputs(h, data.market()["vix"], rivals.iv30(svi), rivals.skew30(svi))
+    t0 = time.perf_counter()
+    wf_a = lstm.walk_forward(lstm.with_lr2(h[["r", "gap"]]), y, A_YEARS)  # cache hit (Task 2)
+    secs_a = time.perf_counter() - t0
+    wfs, secs = {}, {}
+    for name, cols in {"lstm_b": [], **B_DROPS}.items():
+        t0 = time.perf_counter()
+        wfs[name] = lstm.walk_forward(x.drop(columns=cols), y, A_YEARS)
+        secs[name] = round(time.perf_counter() - t0)
+    fc = rivals.rivals()
+    fc["iv30_raw"] = rivals.iv30(svi).reindex(fc.index)
+    fc["lstm_a"] = wf_a.reindex(fc.index)
+    fc["lstm_b"] = wfs["lstm_b"].reindex(fc.index)
+    sb = score.scoreboard(fc, y, START, END, vs="gjr")
+    for vs in ("iv30", "lstm_a"):
+        sb[f"dm_t_vs_{vs}"] = score.scoreboard(fc, y, START, END, vs=vs)[f"dm_t_vs_{vs}"]
+    assert sb["n"].iloc[0] == 927, sb["n"].iloc[0]
+    rank = sb["qlike"].drop("iv30_raw").rank().astype(int)
+    drop_sb = score.scoreboard(fc.assign(**{k: wfs[k].reindex(fc.index) for k in B_DROPS}), y,
+                               START, END, vs="lstm_b")
+    assert drop_sb["n"].iloc[0] == 927, drop_sb["n"].iloc[0]  # same days as the main scoreboard
+    drop_sb = drop_sb.loc[["lstm_b", *B_DROPS], ["qlike", "rel_to_rv20", "dm_t_vs_lstm_b"]]
+    d = fc.loc[START:END].assign(y=y).dropna()
+    d = d[target_end(y.index).reindex(d.index) <= pd.Timestamp(END)]  # scoreboard's sample
+    copy = _copy_test(d["y"], d["lstm_b"], d["iv30"])  # iv30 = the scaled rival column
+    loss = pd.DataFrame({c: score.qlike(d["y"] ** 2, d[c] ** 2) for c in fc.columns}, index=d.index)
+    by_year = loss.groupby(loss.index.year).mean()
+    by_year.index.name = "year"
+    crash = (loss.index >= "2020-02-15") & (loss.index <= "2020-05-01")
+    ex = loss[~crash].mean()
+    t = d["y"].mean()
+
+    pct = lambda s: [round(100 * float(v), 2) for v in s]  # noqa: E731
+    r4 = lambda v: None if v is None or np.isnan(v) else round(float(v), 4)  # noqa: E731
+    scored = lambda f: {yr: v for yr, v in f.items() if yr > A_YEARS[0]}  # noqa: E731
+
+    def fitrows(fits):
+        return {str(yr): {"hidden": f["config"][0], "lookback": f["config"][1],
+                          "median_best_epoch": float(np.median(f["best_epoch"])),
+                          "at_cap": sum(e == lstm.MAX_EPOCHS for e in f["epochs"]),
+                          "seed_sd": r4(f["seed_sd"]), "n_train": f["n_train"],
+                          "n_es": f["n_es"], "es_start": f"{f['es_start']:%Y-%m-%d}"}
+                for yr, f in fits.items()}
+
+    fits = {k: fitrows(w.attrs["fits"]) for k, w in wfs.items()}
+    DOCS.mkdir(parents=True, exist_ok=True)
+    (DOCS / "lstm_b.json").write_text(json.dumps({
+        "dates": [f"{x:%Y-%m-%d}" for x in d.index], "rv21": pct(d["y"]),
+        **{c: pct(d[c]) for c in ("lstm_b", "lstm_a", "gjr", "iv30")},
+        "score": {c: {k: r4(v) for k, v in r.items()} for c, r in sb.iterrows()},
+        "rank": rank.to_dict(),
+        "qlike_by_year": {str(yr): {c: r4(v) for c, v in r.items()}
+                          for yr, r in by_year.iterrows()},
+        "drop": {c: {k: r4(v) for k, v in r.items()} for c, r in drop_sb.iterrows()},
+        "copy": {k: (v if k == "n" else r4(v)) for k, v in copy.items()},
+        "fits": fits["lstm_b"], "caps": _caps(scored(wfs["lstm_b"].attrs["fits"]), lstm.MAX_EPOCHS),
+        "drop_fits": {k: fits[k] for k in B_DROPS},
+        "filled": {str(k): v for k, v in x.attrs["filled"].items()},
+        "longest_fill": x.attrs["longest_fill"],
+    }), encoding="utf-8")
+
+    labels = {"rv20": "20-day", "har": "HAR", "gjr": "GJR-GARCH", "vix": "India VIX",
+              "iv30": "30-day implied", "iv30_raw": "Implied, unscaled", "lstm_a": "LSTM A",
+              "lstm_b": "LSTM B", "b_hist": "B, history only", "b_no_vix": "B without VIX",
+              "b_no_iv30": "B without implied", "b_no_skew30": "B without skew"}
+    _plot_lstm_b(d, sb, drop_sb, labels, out_dir, plots)
+    return {
+        "inputs": list(x.columns),
+        "rows": f"{x.index[0]:%Y-%m-%d} to {x.index[-1]:%Y-%m-%d}, {len(x)} days",
+        "option days filled from the last known day, by year": "\n" + pd.DataFrame(
+            x.attrs["filled"]).T.to_string(),
+        "longest run of filled days": x.attrs["longest_fill"],
+        "walk-forward time per fit (s; cached fits load in seconds)": {
+            "lstm_a": round(secs_a), **secs},
+        "common sample": f"{len(d)} days, {d.index[0]:%Y-%m-%d} to {d.index[-1]:%Y-%m-%d}",
+        "lstm_b missing 2017-20 (days)": int(fc["lstm_b"].loc[START:END].isna().sum()),
+        "mean rv21": round(float(t), 4),
+        "forecast mean / mean rv21": {c: round(float(d[c].mean() / t), 3) for c in fc.columns},
+        "forecast mean / mean rv21, by year": "\n" + (
+            d[list(fc.columns)].groupby(d.index.year).mean().div(
+                d["y"].groupby(d.index.year).mean(), axis=0)).round(3).to_string(),
+        "2020 peak, % a year (realised y and each forecast)": {
+            c: round(100 * float(d.loc["2020", c].max()), 1) for c in ["y", *fc.columns]},
+        "lstm_b range in 2017, % a year (min, max)": [
+            round(100 * float(v), 2) for v in (d.loc["2017", "lstm_b"].min(),
+                                               d.loc["2017", "lstm_b"].max())],
+        "scoreboard (qlike: lower is better; dm_t > 0: loses to gjr / iv30 / lstm_a)": "\n"
+        + sb.round(4).to_string(),
+        "rank by qlike excluding iv30_raw (1 = best, of 7)": rank.to_dict(),
+        "qlike by year (mean daily loss)": "\n" + by_year.round(4).to_string(),
+        f"qlike excluding {int(crash.sum())} days 2020-02-15..2020-05-01 "
+        f"(n {int((~crash).sum())})": "\n" + pd.DataFrame(
+            {"qlike": ex, "rel_to_rv20": ex / ex["rv20"]}).round(4).to_string(),
+        "drop-input refits (dm_t > 0: loses to full lstm_b)": "\n" + drop_sb.round(4).to_string(),
+        "copy test (log rv21 - log iv30 = a + b (log lstm_b - log iv30); iv30 = scaled rival; "
+        "slope t: Newey-West 21 lags)": {k: (v if k == "n" else round(v, 4))
+                                         for k, v in copy.items()},
+        "lstm_b fits by year (chosen config = hidden, look-back)": "\n" + "\n".join(
+            f"  {yr}: {v}" for yr, v in fits["lstm_b"].items()),
+        f"lstm_b stopping, scored years (best epoch = restored weights; cap {lstm.MAX_EPOCHS})":
+        "\n" + "\n".join(f"  {k}: {v}" for k, v in _stops(
+            scored(wfs["lstm_b"].attrs["fits"]), lstm.MAX_EPOCHS).items()),
+        f"lstm_b runs at the {lstm.MAX_EPOCHS}-epoch cap per year and (hidden, look-back), of "
+        f"{len(lstm.SEEDS)} seeds; best_at_cap = best pass was the last": "\n" + "\n".join(
+            f"  {yr}: {v}" for yr, v in _caps(scored(wfs["lstm_b"].attrs["fits"]),
+                                               lstm.MAX_EPOCHS).items()),
+        "drop-input refits: configs chosen, median best epoch, runs at cap (scored years)": "\n"
+        + "\n".join(f"  {k} {yr}: hidden {v['hidden']}, look-back {v['lookback']}, "
+                    f"median best {v['median_best_epoch']}, at cap {v['at_cap']}"
+                    for k in B_DROPS for yr, v in fits[k].items() if int(yr) > A_YEARS[0]),
+    }
+
+
+def _plot_lstm_b(d, sb, drop_sb, labels, out_dir, plots) -> None:
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    ax.plot(d.index, 100 * d["y"], color=plots.TEXT, lw=2.4, label="Realised, next 21 days")
+    ax.plot(d.index, 100 * d["iv30"], color=plots.SERIES[0], lw=1, label=labels["iv30"])
+    ax.plot(d.index, 100 * d["lstm_b"], color=plots.SERIES[7], lw=1.4, label=labels["lstm_b"])
+    ax.set_ylabel("Volatility, % a year")
+    ax.set_title("LSTM B and the 30-day implied volatility against what NIFTY then did, 2017–2020")
+    ax.legend(ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.1))
+    plots.save(fig, out_dir, "lstm_b_time")
+
+    fig, ax = plt.subplots(figsize=(8, 3.4))
+    s = drop_sb["qlike"].sort_values(ascending=False)
+    ax.barh([labels[c] for c in s.index], s.values,
+            color=[plots.SERIES[7] if c == "lstm_b" else plots.MUTED for c in s.index])
+    for c, col in (("gjr", plots.SERIES[2]), ("lstm_a", plots.SERIES[4])):
+        ax.axvline(sb.loc[c, "qlike"], color=col, lw=1.2, ls="--",
+                   label=f"{labels[c]} {sb.loc[c, 'qlike']:.3f}")
+    for i, v in enumerate(s.values):
+        ax.text(v + 0.005, i, f"{v:.3f}", va="center", fontsize=9, color=plots.TEXT)
+    ax.set_xlabel("Forecast error, QLIKE (lower is better)")
+    ax.set_title("LSTM B refitted without each option input, 2017–2020")
+    ax.legend(ncol=2, loc="upper center", bbox_to_anchor=(0.5, -0.2))
+    ax.grid(axis="y", visible=False)
+    plots.save(fig, out_dir, "lstm_b_drop")
+
+
+REPORTS["lstm-b"] = report_lstm_b

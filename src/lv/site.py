@@ -27,9 +27,13 @@ RIVALS = Template((HERE / "rivals.html").read_text(encoding="utf-8"))
 RIVALSJS = (HERE / "rivals.js").read_text(encoding="utf-8")
 LSTMA = Template((HERE / "lstm_a.html").read_text(encoding="utf-8"))
 LSTMAJS = (HERE / "lstm_a.js").read_text(encoding="utf-8")
+LSTMB = Template((HERE / "lstm_b.html").read_text(encoding="utf-8"))
+LSTMBJS = (HERE / "lstm_b.js").read_text(encoding="utf-8")
 DATA = Path("docs/data")
 NAMES = {"rv20": "20-day", "har": "HAR", "gjr": "GJR-GARCH", "vix": "India VIX",
-         "iv30": "30-day implied", "iv30_raw": "Implied, unscaled", "lstm_a": "LSTM A"}
+         "iv30": "30-day implied", "iv30_raw": "Implied, unscaled", "lstm_a": "LSTM A",
+         "lstm_b": "LSTM B", "b_hist": "B, history only", "b_no_vix": "B without VIX",
+         "b_no_iv30": "B without implied", "b_no_skew30": "B without skew"}
 PICK = ' class="pick"'
 
 
@@ -104,6 +108,48 @@ def lstm_a_section() -> str:
         fitrows=fitrows, data=json.dumps({k: d[k] for k in keys}), js=LSTMAJS)
 
 
+def lstm_b_section() -> str:
+    d = _load("lstm_b")
+    if d is None:
+        return '<p class="note">LSTM B is being scored.</p>'
+    sc, cp = d["score"], d["copy"]
+    b, rank = sc["lstm_b"], d["rank"]
+    headline = (f"LSTM B’s error was {b['rel_to_rv20']:.2f} times the 20-day forecast’s, "
+                f"ranking {rank['lstm_b']} of {len(rank)} forecasts "
+                f"(t {b['dm_t_vs_gjr']:+.2f} against GJR; {b['dm_t_vs_iv30']:+.2f} against "
+                f"scaled implied; {b['dm_t_vs_lstm_a']:+.2f} against LSTM A).")
+    copynote = ("Does it just copy implied volatility? Day to day, the logs of LSTM B and the "
+                f"scaled 30-day implied volatility have a correlation of {cp['corr_log']:.2f}. "
+                "Where B sits above or below implied, realised volatility moved "
+                f"{cp['b']:.2f} times as far the same way (t {cp['b_nw_t']:+.2f}; 0 would mean "
+                "B’s departures from implied carry no information, 1 that realised follows B).")
+    t = lambda v: "—" if v is None else f"{v:+.2f}"  # noqa: E731
+    rows = "".join(
+        f'<tr{PICK if c == "lstm_b" else ""}><th scope="row"><span class="text">{NAMES[c]}</span>'
+        f'</th><td>{r["qlike"]:.3f}</td><td>{r["rel_to_rv20"]:.2f}</td>'
+        f'<td>{t(r["dm_t_vs_gjr"])}</td><td>{t(r["dm_t_vs_iv30"])}</td>'
+        f'<td>{t(r["dm_t_vs_lstm_a"])}</td></tr>' for c, r in sc.items())
+    droprows = "".join(
+        f'<tr{PICK if c == "lstm_b" else ""}><th scope="row"><span class="text">{NAMES[c]}</span>'
+        f'</th><td>{r["qlike"]:.3f}</td><td>{r["rel_to_rv20"]:.2f}</td>'
+        f'<td>{t(r["dm_t_vs_lstm_b"] if c != "lstm_b" else None)}</td></tr>'
+        for c, r in d["drop"].items())
+    fitrows = "".join(
+        f'<tr><th scope="row"><span class="text">{y}</span></th><td>{f["hidden"]}</td>'
+        f'<td>{f["lookback"]}</td><td>{f["median_best_epoch"]:.0f}</td><td>{f["at_cap"]}</td>'
+        f'<td>{100 * f["seed_sd"]:.2f}</td></tr>' for y, f in d["fits"].items() if int(y) > 2016)
+    filled = sum(v["iv30"] for y, v in d["filled"].items() if int(y) > 2016)
+    opts = "".join(f'<option value="{c}"{" selected" if c == "iv30" else ""}>{NAMES[c]}</option>'
+                   for c in ("iv30", "gjr", "lstm_a"))
+    keys = ("dates", "rv21", "lstm_b", "lstm_a", "gjr", "iv30")
+    return LSTMB.substitute(
+        headline=headline, copynote=copynote, opts=opts, rows=rows, droprows=droprows,
+        n=f"{b['n']:,.0f}", fitrows=fitrows,
+        filled=(f"{filled} days in 2017–2020 for implied volatility and skew, at most "
+                f"{d['longest_fill']['iv30']} in a row"),
+        data=json.dumps({k: d[k] for k in keys}), js=LSTMBJS)
+
+
 def method_section() -> str:
     return (HERE / "method.html").read_text(encoding="utf-8")
 
@@ -115,6 +161,9 @@ SECTIONS: list[tuple[str, str, Callable[[], str]]] = [
     ("LSTM A",
      "A small LSTM network that reads only NIFTY’s past returns and overnight gaps, refitted "
      "each January and scored against the rivals on 2017–2020.", lstm_a_section),
+    ("LSTM B",
+     "LSTM A plus three option-market inputs (India VIX, 30-day implied volatility and skew), "
+     "refitted each January and scored on 2017–2020.", lstm_b_section),
     ("Method and caveats", "What the lab assumes, and what it leaves out.", method_section),
 ]
 
@@ -147,6 +196,7 @@ def build_html() -> str:
         violet=s[6],
         yellow=s[3],
         pink=s[4],
+        red=s[7],
         muted=plots.MUTED,
         d_surface=dk[plots.SURFACE],
         d_text=dk[plots.TEXT],
@@ -158,6 +208,7 @@ def build_html() -> str:
         d_violet=dk[s[6]],
         d_yellow=dk[s[3]],
         d_pink=dk[s[4]],
+        d_red=dk[s[7]],
         d_muted="#6b6a64",
         nav="\n".join(nav),
         sections="\n".join(parts),
