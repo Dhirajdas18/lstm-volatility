@@ -14,6 +14,7 @@ import pyarrow.compute as pc
 import pyarrow.dataset as ds
 
 CHECK_START = pd.Timestamp("2021-01-01")
+NIFTY_NAMES = ["Nifty 50", "S&P CNX Nifty"]  # same index, renamed on 2013-02-08
 
 
 def iv_dir() -> Path:
@@ -47,9 +48,10 @@ def lake_ohlc() -> pd.DataFrame:
         if pd.Timestamp(f.stem) < CHECK_START
     ]
     tbl = ds.dataset(files, format="parquet").to_table(
-        columns=["date", "open", "high", "low", "close"], filter=pc.field("index") == "Nifty 50"
+        columns=["date", "open", "high", "low", "close"], filter=pc.field("index").isin(NIFTY_NAMES)
     )
     df = tbl.to_pandas()
     df["date"] = pd.to_datetime(df["date"])
     df = df[df["date"] < CHECK_START]  # belt and braces: file name and row date must agree
+    assert not df["date"].duplicated().any(), "NIFTY appears twice on a date"
     return df.set_index("date").sort_index()

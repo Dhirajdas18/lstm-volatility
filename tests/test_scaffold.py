@@ -42,3 +42,16 @@ def test_lake_env(monkeypatch):
 def test_page_builds_and_reports_empty():
     assert "LSTM volatility lab" in build_html()
     assert reports.REPORTS == {}
+
+
+def test_lake_ohlc_joins_renamed_index(tmp_path, monkeypatch):
+    (tmp_path / "index").mkdir()
+    for d, name in [("2013-01-02", "S&P CNX Nifty"), ("2013-02-08", "Nifty 50")]:
+        pd.DataFrame(
+            {"date": [pd.Timestamp(d)] * 2, "index": [name, "Nifty Next 50"], "open": [1.0, 9.0],
+             "high": [2.0, 9.0], "low": [0.5, 9.0], "close": [1.5, 9.0]}
+        ).to_parquet(tmp_path / "index" / f"{d}.parquet")
+    monkeypatch.setenv("LV_LAKE_DIR", str(tmp_path))
+    ohlc = data.lake_ohlc()
+    assert list(ohlc.index) == [pd.Timestamp("2013-01-02"), pd.Timestamp("2013-02-08")]
+    assert (ohlc["close"] == 1.5).all()
