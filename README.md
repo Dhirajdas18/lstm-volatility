@@ -13,7 +13,7 @@ one day (2012-05-31) was off by 0.5% against NSE; only derived results are commi
 ## Features
 
 - [x] NIFTY history, the 21-day volatility target, and the five rival forecasts scored on 2017–2020
-- [ ] LSTM forecaster from price history only, fitted yearly walk-forward
+- [x] LSTM forecaster from price history only, fitted yearly walk-forward
 - [ ] LSTM with option-market inputs (India VIX, implied volatility)
 - [ ] Forecast error measured as a Black–Scholes option-pricing error
 - [ ] Trading implied versus forecast volatility, and choosing the model
@@ -47,11 +47,34 @@ forecasts: this window holds a crash, and the scale factors were fitted in calm 
 - **NIFTY history from 2008 passed its checks.** Yahoo opens and closes match the NSE archive on 246 days in 2013 to 4e-8 and NSE's own files on 202 days in 2012-03 to 12 to 4e-8; highs differ by up to 0.51% on one day (2012-05-31), so highs and lows are not used and the high–low range input is dropped. Opens from 2008 to 2012-02 cannot be checked against NSE files (none exist before 2012-03); for those years only the share of opens equal to the previous close was checked: 2.71% of days, under the 5% limit.
 - **The days match NSE's trading calendar.** Against NSE's own equity files (its bhavcopy archive to 2012, the lake from 2013), the history has every session except 18 of 3,197, whose next return spans two days: 6 Yahoo days in 2009–2012 and 12 lake days in 2013–2016 for which NSE publishes no index file. Three more 2012 days missing from Yahoo are filled from NSE's index files. The one-hour Diwali Muhurat sessions are left out (4 were in the lake: 2014-10-23, 2015-11-11, 2017-10-19, 2018-11-07); each of the 13 dates from 2008 to 2020 has an NSE session trading 12% to 30% of its neighbours' value.
 
+### 2. LSTM A, from NIFTY's returns alone, had the largest error of all seven forecasts; its gaps to GJR and implied are not significant
+
+<a href="docs/img/lstm_a_time.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/lstm_a_time.png"><img src="docs/img/lstm_a_time.gif" alt="NIFTY's realised volatility over the next 21 days in black against LSTM A and GJR-GARCH, 2017 to 2020; in the March 2020 crash LSTM A peaks near 38% a year while realised volatility reaches 88%" width="720"></picture></a>
+
+<a href="docs/img/lstm_a_score.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/lstm_a_score.png"><img src="docs/img/lstm_a_score.gif" alt="Forecast error of each forecast against the 20-day forecast's, 2017 to 2020: GJR-GARCH 0.76, implied unscaled 0.96, 20-day 1.00, India VIX 1.02, HAR 1.02, 30-day implied 1.03, LSTM A 1.18" width="720"></picture></a>
+
+LSTM A is a one-layer LSTM (a network that reads a sequence of days and keeps a running summary of it) whose
+inputs are NIFTY's daily close-to-close return and overnight gap only. It outputs the log variance of the next
+21 days and is trained on QLIKE with Adam, stopping when the error on the last 20% of the fit rows has not improved
+for 50 passes. Each January from 2016 to 2020 it is refitted on data up to the year before (2016 is a burn-in
+year, never scored): four sizes (8 or 16 memory units, 20 or 60 days read) are each trained from five random
+starts, the five forecasts are averaged, and the size with the lowest error on that last 20% is kept. The scaler
+and the early-stopping rows both come from before the forecast year, with the 21-day purge of finding 1. It is
+scored on the same 927 days as the rivals.
+
+- **LSTM A had the largest error.** QLIKE 0.637, 1.18 times the 20-day forecast's, against GJR-GARCH 0.411 (0.76 times) and scaled implied 0.557. Diebold–Mariano t is +1.51 against GJR and +1.01 against scaled implied, both under 2, so neither gap is significant.
+- **It missed its simulation check first.** On 4,000 simulated GJR-t days with the 2016 GJR parameters, its QLIKE on the last two years was 1.23 times the true GJR forecast's with a patience of 20 passes and 1.21 times with 50 (limit 1.10); the patience was raised once after the first miss and the limit was not changed. It still beat the 20-day forecast there (0.165 against 0.225), and its median distance from the true forecast was 4.5%. The median run lasted 40 passes at patience 20 and 76.5 at 50, so the best pass (passes run minus patience) sat near 20 and 27 under both, well inside the 200-pass cap; stopping too early does not explain the miss. Why its forecasts stay too smooth is not yet known.
+- **The crash and 2017 cost the most.** Error by year, LSTM A against GJR: 2017 0.398 against 0.284, 2018 0.201 against 0.193, 2019 0.153 against 0.143, 2020 1.815 against 1.036. Its 2020 forecasts averaged 0.63 times realised volatility and peaked at 38.4% a year, against a realised peak of 88.4% and GJR's 104.7%; in 2017 they averaged 1.65 times realised. Without 2020-02-15 to 2020-05-01 (48 days) its QLIKE is 0.275, 1.04 times the 20-day's, against GJR 0.222.
+- **It lost to GJR on most days of every year.** LSTM A's daily loss was below GJR's on 7.3% of days in 2017, 47.1% in 2018, 46.1% in 2019 and 43.2% in 2020.
+- **The larger network won each year; the five starts agree.** 16 memory units were chosen for every year from 2016 to 2020, reading 60 days except in 2018 (20 days). The five starts' forecasts sat on average 0.69, 0.83, 1.42 and 1.75 points of volatility apart in 2017 to 2020. 4 of the 20 scored-year runs hit the 200-pass cap without stopping.
+
 ## Quick start
 
 ```bash
 uv sync
-uv run lv report rivals         # topics: rivals
+uv run lv report rivals         # topics: rivals, lstm-sim, lstm-a
+uv run lv report lstm-sim       # LSTM check on simulated returns
+uv run lv report lstm-a         # LSTM A walk-forward: about 75 s on a 12-core Mac, seconds once cached
 uv run python scripts/build_site.py
 uv run pytest
 ```
@@ -66,6 +89,7 @@ Data is read locally and never committed: set `LV_LAKE_DIR` to the NSE lake fold
 - `src/lv/history.py`: NIFTY daily history from 2008 (the lake from 2013, Yahoo before it once it matches NSE's files), checked day by day against NSE's trading calendar, with Diwali Muhurat sessions left out.
 - `src/lv/targets.py`: the 21-day realised-volatility target and its window end.
 - `src/lv/rivals.py`: the five yearly walk-forward forecasts (20-day, HAR, GJR-GARCH, India VIX, 30-day implied).
+- `src/lv/lstm.py`: LSTM A: windows, train-only scaler, purged early-stopping split, seeded training, and the yearly walk-forward over sizes and starts with an on-disk cache.
 - `src/lv/score.py`: QLIKE, the Newey–West t and the common-sample scoreboard.
 - `src/lv/testing.py`: a shared check that no forecast changes when data after its date changes.
 - `src/lv/reports.py`: one report per topic, printing every number the README quotes.

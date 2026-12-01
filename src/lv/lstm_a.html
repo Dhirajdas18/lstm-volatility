@@ -1,0 +1,25 @@
+<h3>LSTM A against what NIFTY then did</h3>
+<p class="note">How to read it: the dark line is how jumpy NIFTY actually was over the 21 trading days after
+each date (volatility, in % a year). The pink line is LSTM A, a small neural network that reads only NIFTY’s
+past daily returns and overnight gaps; the other coloured line is the picked rival forecast. Each forecast was
+made on that date, before those days happened. A good forecast hugs the dark line. Hover for the day’s numbers.</p>
+<p class="note"><strong>$headline</strong></p>
+<p class="note">$simnote</p>
+<div class="calc"><div class="calc-controls">
+<label>Compare with <select id="la-pick">$opts</select></label>
+</div></div>
+<div id="c-lstm-a" class="sim-chart tall" role="img" aria-label="NIFTY’s realised volatility over the next 21 days against LSTM A and the picked rival forecast, 2017 to 2020"></div>
+<div class="table-scroll"><table class="data compact">
+<caption>Forecast error on the $n days where every forecast and the realised value exist. Error is QLIKE (lower is better), also shown against the 20-day forecast’s. A positive t means the forecast loses to GJR-GARCH (or to the scaled 30-day implied volatility); |t| above 2 would be a clear difference.</caption>
+<thead><tr><th scope="col"><span class="text">Forecast</span></th><th scope="col">Error</th><th scope="col">Against 20-day</th><th scope="col">t against GJR</th><th scope="col">t against implied</th></tr></thead>
+<tbody>$rows</tbody></table></div>
+<div class="table-scroll"><table class="data compact">
+<caption>The same error by year. 2020 holds the COVID crash.</caption>
+<thead><tr><th scope="col"><span class="text">Forecast</span></th>$yearhead</tr></thead>
+<tbody>$yearrows</tbody></table></div>
+<div class="table-scroll"><table class="data compact">
+<caption>Each January LSTM A is refitted: four sizes are trained five times each (different random starts), and the size with the lowest error on the last fifth of the fit years is kept. Spread is how far the five runs’ forecasts sit apart, on average, in % a year.</caption>
+<thead><tr><th scope="col"><span class="text">Forecast year</span></th><th scope="col">Memory size</th><th scope="col">Days read</th><th scope="col">Training passes (5 runs)</th><th scope="col">Spread</th></tr></thead>
+<tbody>$fitrows</tbody></table></div>
+<script id="lv-lstm-a" type="application/json">$data</script>
+<script>$js</script>

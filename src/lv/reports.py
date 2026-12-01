@@ -233,3 +233,121 @@ def report_lstm_sim(out_dir: Path) -> dict:
     }
 
 REPORTS["lstm-sim"] = report_lstm_sim
+
+
+A_YEARS = range(2016, 2021)  # 2016 is burn-in, never scored
+
+
+def report_lstm_a(out_dir: Path) -> dict:
+    """Topic 2: LSTM A (inputs r and gap only), refit every January 2016-2020, scored against the
+    topic-1 rivals on 2017-2020 with DM t vs GJR (lead) and vs the scaled 30-day implied vol."""
+    import json
+    import time
+
+    import numpy as np
+    import pandas as pd
+
+    from lv import data, history, lstm, plots, rivals, score
+    from lv.targets import rv21, target_end
+
+    h = history.history()
+    y = rv21(h["r"])
+    t0 = time.perf_counter()
+    wf = lstm.walk_forward(h[["r", "gap"]], y, A_YEARS)
+    secs = time.perf_counter() - t0
+    fc = rivals.rivals()
+    fc["iv30_raw"] = rivals.iv30(data.svi()).reindex(fc.index)
+    fc["lstm_a"] = wf.reindex(fc.index)
+    sb = score.scoreboard(fc, y, START, END, vs="gjr")
+    sb["dm_t_vs_iv30"] = score.scoreboard(fc, y, START, END)["dm_t_vs_iv30"]
+    assert sb["n"].iloc[0] == 927, sb["n"].iloc[0]
+    d = fc.loc[START:END].assign(y=y).dropna()
+    d = d[target_end(y.index).reindex(d.index) <= pd.Timestamp(END)]  # scoreboard's sample
+    loss = pd.DataFrame({c: score.qlike(d["y"] ** 2, d[c] ** 2) for c in fc.columns}, index=d.index)
+    by_year = loss.groupby(loss.index.year).mean()
+    by_year.index.name = "year"
+    crash = (loss.index >= "2020-02-15") & (loss.index <= "2020-05-01")
+    ex = loss[~crash].mean()
+    wins = (loss["lstm_a"] < loss["gjr"]).groupby(loss.index.year).mean()
+    fits = wf.attrs["fits"]
+    t = d["y"].mean()
+    chg = np.log(d[list(fc.columns)]).diff().std()  # day-to-day move of each forecast
+
+    pct = lambda s: [round(100 * float(v), 2) for v in s]  # noqa: E731
+    r4 = lambda v: None if v is None or np.isnan(v) else round(float(v), 4)  # noqa: E731
+    fitrows = {str(yr): {"hidden": f["config"][0], "lookback": f["config"][1],
+                         "epochs": f["epochs"], "seed_sd": r4(f["seed_sd"]),
+                         "es_qlike": {c: r4(v) for c, v in f["es_qlike"].items()},
+                         "n_train": f["n_train"], "n_es": f["n_es"],
+                         "es_start": f"{f['es_start']:%Y-%m-%d}"} for yr, f in fits.items()}
+    DOCS.mkdir(parents=True, exist_ok=True)
+    (DOCS / "lstm_a.json").write_text(json.dumps({
+        "dates": [f"{x:%Y-%m-%d}" for x in d.index], "rv21": pct(d["y"]),
+        **{c: pct(d[c]) for c in fc.columns},
+        "score": {c: {k: r4(v) for k, v in r.items()} for c, r in sb.iterrows()},
+        "qlike_by_year": {str(yr): {c: r4(v) for c, v in r.items()}
+                          for yr, r in by_year.iterrows()},
+        "fits": fitrows,
+    }), encoding="utf-8")
+
+    labels = {"rv20": "20-day", "har": "HAR", "gjr": "GJR-GARCH", "vix": "India VIX",
+              "iv30": "30-day implied", "iv30_raw": "Implied, unscaled", "lstm_a": "LSTM A"}
+    _plot_lstm_a(d, sb, labels, out_dir, plots)
+    return {
+        "walk-forward time (s; cached fits load in seconds)": round(secs),
+        "common sample": f"{len(d)} days, {d.index[0]:%Y-%m-%d} to {d.index[-1]:%Y-%m-%d}",
+        "lstm_a missing 2017-20 (days)": int(fc["lstm_a"].loc[START:END].isna().sum()),
+        "mean rv21": round(float(t), 4),
+        "forecast mean / mean rv21": {c: round(float(d[c].mean() / t), 3) for c in fc.columns},
+        "forecast mean / mean rv21, by year": "\n" + (
+            d[list(fc.columns)].groupby(d.index.year).mean().div(
+                d["y"].groupby(d.index.year).mean(), axis=0)).round(3).to_string(),
+        "2020 peak, % a year (realised y and each forecast)": {
+            c: round(100 * float(d.loc["2020", c].max()), 1) for c in ["y", *fc.columns]},
+        "sd of daily log change of each forecast": {c: round(float(v), 4) for c, v in chg.items()},
+        "scoreboard (qlike: lower is better; dm_t > 0: loses to gjr / iv30)": "\n"
+        + sb.round(4).to_string(),
+        "qlike by year (mean daily loss)": "\n" + by_year.round(4).to_string(),
+        "share of days lstm_a loss < gjr loss, by year": {
+            int(k): round(float(v), 3) for k, v in wins.items()},
+        f"qlike excluding {int(crash.sum())} days 2020-02-15..2020-05-01 "
+        f"(n {int((~crash).sum())})": "\n" + pd.DataFrame(
+            {"qlike": ex, "rel_to_rv20": ex / ex["rv20"]}).round(4).to_string(),
+        "lstm fits by year (chosen config = hidden, look-back)": "\n" + "\n".join(
+            f"  {yr}: {v}" for yr, v in fitrows.items()),
+        f"runs reaching the {lstm.MAX_EPOCHS}-epoch cap, scored years (of {5 * len(fits) - 5})":
+        sum(e == lstm.MAX_EPOCHS for yr, f in fits.items() if yr > A_YEARS[0] for e in f["epochs"]),
+        "configs chosen": {yr: f"hidden {v['hidden']}, look-back {v['lookback']}"
+                           for yr, v in fitrows.items()},
+        "seed spread (mean over days of the sd of the 5 seeds' vol), by year": {
+            yr: v["seed_sd"] for yr, v in fitrows.items()},
+    }
+
+
+def _plot_lstm_a(d, sb, labels, out_dir, plots) -> None:
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    ax.plot(d.index, 100 * d["y"], color=plots.TEXT, lw=2.4, label="Realised, next 21 days")
+    ax.plot(d.index, 100 * d["gjr"], color=plots.SERIES[2], lw=1, label=labels["gjr"])
+    ax.plot(d.index, 100 * d["lstm_a"], color=plots.SERIES[4], lw=1.4, label=labels["lstm_a"])
+    ax.set_ylabel("Volatility, % a year")
+    ax.set_title("LSTM A and GJR-GARCH against what NIFTY then did, 2017–2020")
+    ax.legend(ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.1))
+    plots.save(fig, out_dir, "lstm_a_time")
+
+    fig, ax = plt.subplots(figsize=(8, 3.6))
+    s = sb["rel_to_rv20"].sort_values(ascending=False)
+    hi = {"lstm_a": plots.SERIES[4], "gjr": plots.SERIES[2]}
+    ax.barh([labels[c] for c in s.index], s.values, color=[hi.get(c, plots.MUTED) for c in s.index])
+    ax.axvline(1, color=plots.TEXT_2, lw=1)
+    for i, v in enumerate(s.values):
+        ax.text(v + 0.01, i, f"{v:.2f}", va="center", fontsize=9, color=plots.TEXT)
+    ax.set_xlabel("Forecast error against the 20-day forecast's (1.00; lower is better)")
+    a, g = s["lstm_a"], s["gjr"]
+    ax.set_title(f"LSTM A's error is {a:.2f}× the 20-day forecast's; GJR-GARCH's is {g:.2f}×")
+    ax.grid(axis="y", visible=False)
+    plots.save(fig, out_dir, "lstm_a_score")
+
+
+REPORTS["lstm-a"] = report_lstm_a

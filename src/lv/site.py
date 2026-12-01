@@ -25,9 +25,12 @@ PAGE = Template((HERE / "page.html").read_text(encoding="utf-8"))
 REPO = "https://github.com/Dhirajdas18/lstm-volatility"
 RIVALS = Template((HERE / "rivals.html").read_text(encoding="utf-8"))
 RIVALSJS = (HERE / "rivals.js").read_text(encoding="utf-8")
+LSTMA = Template((HERE / "lstm_a.html").read_text(encoding="utf-8"))
+LSTMAJS = (HERE / "lstm_a.js").read_text(encoding="utf-8")
 DATA = Path("docs/data")
 NAMES = {"rv20": "20-day", "har": "HAR", "gjr": "GJR-GARCH", "vix": "India VIX",
-         "iv30": "30-day implied", "iv30_raw": "Implied, unscaled"}
+         "iv30": "30-day implied", "iv30_raw": "Implied, unscaled", "lstm_a": "LSTM A"}
+PICK = ' class="pick"'
 
 
 def _load(name: str) -> dict | None:
@@ -62,6 +65,43 @@ def rivals_section() -> str:
         data=json.dumps({k: d[k] for k in keys}), js=RIVALSJS)
 
 
+def lstm_a_section() -> str:
+    d, sim = _load("lstm_a"), _load("lstm_sim")
+    if d is None or sim is None:
+        return '<p class="note">LSTM A is being scored.</p>'
+    sc, yr = d["score"], d["qlike_by_year"]
+    a, g = sc["lstm_a"], sc["gjr"]
+    headline = (f"LSTM A’s error was {a['rel_to_rv20']:.2f} times the 20-day forecast’s, against "
+                f"{g['rel_to_rv20']:.2f} for GJR-GARCH (t {a['dm_t_vs_gjr']:+.2f} against GJR; "
+                f"{a['dm_t_vs_iv30']:+.2f} against scaled implied).")
+    beat = "beat" if sim["qlike_lstm"] < sim["qlike_rv20"] else "did not beat"
+    simnote = ("Before this run, the same fitting was checked on simulated returns whose true "
+               f"volatility is known. LSTM A {'passed' if sim['gate'] else 'missed'} that check: "
+               f"its error was {sim['ratio']:.2f} times the true forecast’s (limit 1.10), and it "
+               f"{beat} the 20-day forecast there.")
+    t = lambda v: "—" if v is None else f"{v:+.2f}"  # noqa: E731
+    rows = "".join(
+        f'<tr{PICK if c == "lstm_a" else ""}><th scope="row"><span class="text">{NAMES[c]}</span>'
+        f'</th><td>{r["qlike"]:.3f}</td><td>{r["rel_to_rv20"]:.2f}</td>'
+        f'<td>{t(r["dm_t_vs_gjr"])}</td><td>{t(r["dm_t_vs_iv30"])}</td></tr>'
+        for c, r in sc.items())
+    years = list(yr)
+    yearrows = "".join(
+        f'<tr><th scope="row"><span class="text">{NAMES[c]}</span></th>'
+        + "".join(f"<td>{yr[y][c]:.3f}</td>" for y in years) + "</tr>" for c in sc)
+    fitrows = "".join(
+        f'<tr><th scope="row"><span class="text">{y}</span></th><td>{f["hidden"]}</td>'
+        f'<td>{f["lookback"]}</td><td>{", ".join(map(str, f["epochs"]))}</td>'
+        f'<td>{100 * f["seed_sd"]:.2f}</td></tr>' for y, f in d["fits"].items() if int(y) > 2016)
+    opts = "".join(f'<option value="{c}"{" selected" if c == "gjr" else ""}>{NAMES[c]}</option>'
+                   for c in sc if c != "lstm_a")
+    keys = ("dates", "rv21", *sc)
+    return LSTMA.substitute(
+        headline=headline, simnote=simnote, opts=opts, rows=rows, n=f"{a['n']:,.0f}",
+        yearrows=yearrows, yearhead="".join(f'<th scope="col">{y}</th>' for y in years),
+        fitrows=fitrows, data=json.dumps({k: d[k] for k in keys}), js=LSTMAJS)
+
+
 def method_section() -> str:
     return (HERE / "method.html").read_text(encoding="utf-8")
 
@@ -70,6 +110,9 @@ SECTIONS: list[tuple[str, str, Callable[[], str]]] = [
     ("Rival forecasts",
      "Five classic forecasts of NIFTY’s next 21 days of volatility, scored on 2017–2020. "
      "Research only, not investment advice.", rivals_section),
+    ("LSTM A",
+     "A small LSTM network that reads only NIFTY’s past returns and overnight gaps, refitted "
+     "each January and scored against the rivals on 2017–2020.", lstm_a_section),
     ("Method and caveats", "What the lab assumes, and what it leaves out.", method_section),
 ]
 
