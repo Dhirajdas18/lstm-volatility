@@ -18,7 +18,7 @@ one day (2012-05-31) was off by 0.5% against NSE; only derived results are commi
 - [x] Forecast error measured as a Black–Scholes option-pricing error
 - [x] Trading implied versus forecast volatility, and choosing the model
 - [x] The final check on 2021–2026, run once
-- [ ] Verdict
+- [x] Verdict
 
 ## Findings
 
@@ -134,6 +134,18 @@ The rule for this check was written down in [`runs/check-rule.md`](runs/check-ru
 - **Every rule's worst month was the same.** All five rules sold the options of 2024-05-31 and lost 2.39% of the forward price on them; their worst running falls were −2.47 (selling every month, LSTM A's median rule and "above 1" on LSTM A), −2.54 (20-day) and −2.60 (GJR-GARCH).
 - **Buying in the cheap months lost again, and scaled implied volatility forecast best.** Buying and hedging in months below LSTM A's median lost 0.1099 a month (34 months, t −2.31). Forecast error on 1,433 days of 2021–2026 (QLIKE): scaled implied 0.1571, GJR-GARCH 0.2298, LSTM A 0.2666, 20-day 0.3001; Diebold–Mariano t against scaled implied is +2.55 for LSTM A, +2.44 for GJR-GARCH and +2.42 for the 20-day, so each scored significantly worse than implied.
 
+### 7. LSTM A's filter did not make the option sale worth more than selling every month, and scaled implied volatility stays the forecast
+
+<a href="docs/img/verdict.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/verdict.png"><img src="docs/img/verdict.gif" alt="Running sum of the monthly profit gap of LSTM A's filter in the option book, % of the forward price, January 2017 to October 2026: against selling every month the line falls to about -2.4 in 2018, rises to +1.4 by late 2019, stays flat to early 2021 and ends at -1.4; against the 20-day rule the line dips to -4.1 in February 2020 and climbs through 2021 to 2026 to end at +6.3; the 2021 to 2026 once-only check zone is shaded" width="720"></picture></a>
+
+This reads the committed results of findings 5 and 6 (`docs/data/trade.json`, `docs/data/check.json` and the forecast scores) and runs no new fits: the monthly profit of LSTM A's median rule, of selling every month and of the 20-day rule on the same book at today's costs, over the 117 month-ends from 2017-01 to 2026-10, and the forecast error of every forecast in both windows. Every number below is printed by [`scripts/verdict.py`](scripts/verdict.py) and stored in [`docs/data/verdict.json`](docs/data/verdict.json). Paper only.
+
+- **The filter did not beat selling every month.** LSTM A's filter minus selling every month averaged −0.0117% of the forward price a month over the 117 months, −1.37% in all; it was ahead in 14% of the months. Its worst month against selling every month was 2018-10 (−0.809) and its best 2019-08 (+2.961).
+- **The gap came in three stretches.** 2017-01 to 2020-01 (37 months): +1.36%. 2020-02 to 2020-11 (10 months): 0.00%, because the filter sold in every one of those crash months, so it did exactly what selling every month did. 2021-01 to 2026-10 (70 months, the once-only check): −2.73%, a mean of −0.0390 a month. The filter's gain in the first stretch was smaller than its loss in the last.
+- **Against the 20-day rule the filter is ahead, but that rule is the weaker one.** LSTM A's filter minus the 20-day rule is +6.29% in all (mean +0.0537 a month, ahead in 26% of months): +0.08% in 2017-01 to 2020-01, −0.20% in 2020-02 to 2020-11 and +6.41% in 2021-01 to 2026-10 (mean +0.0916). Its worst month against the 20-day rule was 2020-02 (−4.100), its best 2020-03 (+3.437).
+- **Implied volatility stays the forecast.** QLIKE 2017–2020: GJR-GARCH 0.4110 (first), LSTM A 0.5263, 20-day 0.5395, scaled implied 0.5571, LSTM B 0.8307; GJR-GARCH against implied has Diebold–Mariano t −0.90, not significant. QLIKE 2021–2026: scaled implied 0.1571 (first), GJR-GARCH 0.2298, LSTM A 0.2666, 20-day 0.3001, with Diebold–Mariano t against implied of +2.44, +2.55 and +2.42, each significantly worse. Ranks are within each window; 2021–2026 has no LSTM B, so they are not comparable across windows.
+- **Untested: why the filter skipped good months.** Selling every month beat the filter in the check window, so some of the months the filter sat out were worth selling. That was not investigated, and a rule built from that look back would be fitted after the fact, so it would need a new once-only window that does not exist.
+
 ## Quick start
 
 ```bash
@@ -147,6 +159,7 @@ uv run lv report pricing        # option-pricing error of every forecast: about 
 uv run lv report trade          # filtered option books and the LSTM choice: about 5 s once cached
 uv run lv report check          # the once-only 2021-2026 check: it has run, so it now refuses
 uv run python scripts/check_chart.py   # finding 6's chart, from docs/data/check.json
+uv run python scripts/verdict.py        # finding 7: running gaps and forecast table, from docs/data (no new fits)
 uv run python scripts/build_site.py
 uv run pytest
 ```
@@ -166,6 +179,7 @@ Every report except `lstm-debug` (simulated returns only) reads the lake, so set
 - `src/lv/book.py`: the month-by-month sell-and-hedge NIFTY option book with Indian costs (band delta hedge with futures), bought or sold, at today's or the dated tax.
 - `src/lv/trade.py`: the median filter, the per-rule and paired statistics, and the block bootstrap and three tests of the once-only check.
 - `src/lv/check.py`: the once-only guard: marks the check running and refuses a second run or any changed pinned file.
+- `src/lv/verdict.py`: finding 7's numbers: the filter's running gap against selling every month and against the 20-day rule, and both windows' forecast scores, from the committed results.
 - `src/lv/score.py`: QLIKE, the Newey–West t and the common-sample scoreboard.
 - `src/lv/testing.py`: a shared check that no forecast changes when data after its date changes.
 - `src/lv/reports.py`: one report per topic, printing every number the README quotes.

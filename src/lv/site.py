@@ -36,6 +36,8 @@ TRADE = Template((HERE / "trade.html").read_text(encoding="utf-8"))
 TRADEJS = (HERE / "trade.js").read_text(encoding="utf-8")
 CHECK = Template((HERE / "check.html").read_text(encoding="utf-8"))
 CHECKJS = (HERE / "check.js").read_text(encoding="utf-8")
+VERDICT = Template((HERE / "verdict.html").read_text(encoding="utf-8"))
+VERDICTJS = (HERE / "verdict.js").read_text(encoding="utf-8")
 RULES = {"every": "Sell every month", "med_lstm_a": "Median rule, LSTM A",
          "med_lstm_b": "Median rule, LSTM B", "med_rv20": "Median rule, 20-day",
          "med_gjr": "Median rule, GJR-GARCH (reference)",
@@ -279,6 +281,43 @@ def check_section() -> str:
                             js=CHECKJS)
 
 
+def verdict_section() -> str:
+    d = _load("verdict")
+    if d is None:
+        return '<p class="note">The verdict has not been put together yet.</p>'
+    g, f = d["gaps"], d["forecast"]
+    ve, vr = g["vs_every"], g["vs_rv20"]
+    st = ve["stretches"]
+    first, last = d["months"][0], d["months"][-1]
+    headline = (
+        f"The filter does not make the option sale worth more than selling every month: over the "
+        f"{len(d['months'])} month-ends from {first} to {last} LSTM A’s filter earned "
+        f"{ve['mean']:+.4f}% of the forward price a month less than selling every month "
+        f"({ve['total']:+.2f}% in all), and implied volatility stays the forecast. It beat the "
+        f"20-day rule by {vr['total']:+.2f}% in all, but that rule is the weaker rival.")
+    names = {"rv20": "20-day", "gjr": "GJR-GARCH", "iv30": "Scaled implied", "lstm_a": "LSTM A",
+             "lstm_b": "LSTM B"}
+    cell = lambda w, c: (  # noqa: E731
+        "<td>—</td><td>—</td><td>—</td>" if c not in f[w] else
+        f'<td>{f[w][c]["qlike"]:.4f}</td><td>'
+        f'{"—" if f[w][c]["dm_t_vs_iv30"] is None else format(f[w][c]["dm_t_vs_iv30"], "+.2f")}'
+        f'</td><td>{f[w][c]["rank"]}</td>')
+    rows = "".join(
+        f'<tr><th scope="row"><span class="text">{names[c]}</span></th>'
+        f'{cell("2017-2020", c)}{cell("2021-2026", c)}</tr>'
+        for c in ("iv30", "gjr", "lstm_a", "rv20", "lstm_b"))
+    stretches = "Filter minus selling every month by stretch: " + "; ".join(
+        f"{k} {v['sum']:+.2f}% over {v['n']} months" for k, v in st.items()) + (
+        ". In the middle stretch the filter sold in every month, so it did exactly what selling "
+        "every month did.")
+    data = {"months": d["months"], "gaps": g, "zone": ["2021-01", last],
+            "names": {"vs_every": "LSTM A filter minus sell every month",
+                      "vs_rv20": "LSTM A filter minus 20-day rule"}}
+    return VERDICT.substitute(headline=headline, rows=rows, stretches=stretches,
+                              every=f"{ve['total']:+.1f}%", rv20=f"{vr['total']:+.1f}%",
+                              data=json.dumps(data), js=VERDICTJS)
+
+
 def method_section() -> str:
     return (HERE / "method.html").read_text(encoding="utf-8")
 
@@ -304,6 +343,10 @@ SECTIONS: list[tuple[str, str, Callable[[], str]]] = [
     ("Once-only check",
      "The chosen rule run once on the 2021–2026 month-ends, under a rule fixed and committed "
      "before any 2021 data was read. Paper only.", check_section),
+    ("Verdict",
+     "The two results side by side: LSTM A’s filter against selling every month and against the "
+     "20-day rule over 2017–2026, and the forecasts’ error in both windows. Paper only.",
+     verdict_section),
     ("Method and caveats", "What the lab assumes, and what it leaves out.", method_section),
 ]
 
