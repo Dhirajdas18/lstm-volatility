@@ -79,3 +79,95 @@ def test_causal_modes(mode):
     assert_causal(good, {"r": x}, t, mode=mode)
     with pytest.raises(AssertionError):
         assert_causal(bad, {"r": x}, t, mode=mode)
+
+
+TINY = {"grid": [(2, 5)], "seeds": [1, 2], "max_epochs": 3}
+
+
+def data3(seed=0):
+    idx = pd.bdate_range("2010-01-01", "2012-12-31")
+    g = np.random.default_rng(seed)
+    x = pd.DataFrame({"r": g.normal(0, 0.01, len(idx)), "gap": g.normal(0, 0.005, len(idx))}, idx)
+    y = pd.Series(0.15 + 0.1 * np.abs(g.normal(size=len(idx))), idx)
+    return x, y
+
+
+def test_lstm_train_never_finite():
+    X = np.zeros((20, 3, 1), np.float32)
+    with np.errstate(invalid="ignore"), pytest.raises(RuntimeError, match="early-stopping QLIKE"):
+        lstm.train_one(X, np.ones(20), X, np.full(20, np.inf), 2, 1, max_epochs=2)
+
+
+@pytest.mark.parametrize("mode", ["mul", "add", "nan"])
+def test_lstm_causal(mode):
+    x, y = data3()
+
+    def f(x, y):
+        return lstm.walk_forward(x, y, [2011, 2012], workers=1, cache=None, **TINY).to_frame()
+
+    assert_causal(f, {"x": x, "y": y}, "2011-07-01", mode=mode)
+
+
+def test_pool_equals_serial():
+    x, y = data3()
+    a = lstm.walk_forward(x, y, [2011, 2012], workers=1, cache=None, **TINY)
+    b = lstm.walk_forward(x, y, [2011, 2012], workers=2, cache=None, **TINY)
+    assert a.notna().sum() > 400 and a.name == "lstm"
+    pd.testing.assert_series_equal(a, b, check_exact=True)
+    assert a.attrs["fits"] == b.attrs["fits"]
+
+
+def test_cache_resume(tmp_path, monkeypatch):
+    x, y = data3()
+    a = lstm.walk_forward(x, y, [2011, 2012], workers=1, cache=tmp_path, **TINY)
+    assert len(list(tmp_path.glob("*.npz"))) == 4  # 2 years x 1 config x 2 seeds
+
+    def boom(*a, **k):
+        raise AssertionError("trained on resume")
+
+    monkeypatch.setattr(lstm, "train_one", boom)
+    b = lstm.walk_forward(x, y, [2011, 2012], workers=1, cache=tmp_path, **TINY)
+    pd.testing.assert_series_equal(a, b, check_exact=True)
+    assert a.attrs["fits"] == b.attrs["fits"]
+
+
+def test_cache_key_changes():
+    x, y = data3()
+    k = lstm._key(x, y, 2011, 2, 5, 1, 3)
+    assert k == lstm._key(x.copy(), y.copy(), 2011, 2, 5, 1, 3)
+    x2 = x.copy()
+    x2.iloc[10, 1] += 1e-9
+    y2 = y.copy()
+    y2.iloc[-1] += 1e-9
+    others = [lstm._key(x2, y, 2011, 2, 5, 1, 3), lstm._key(x, y2, 2011, 2, 5, 1, 3),
+              lstm._key(x, y, 2012, 2, 5, 1, 3), lstm._key(x, y, 2011, 4, 5, 1, 3),
+              lstm._key(x, y, 2011, 2, 6, 1, 3), lstm._key(x, y, 2011, 2, 5, 2, 3),
+              lstm._key(x, y, 2011, 2, 5, 1, 4)]
+    assert len({k, *others}) == 8
+
+
+def test_choice_rule(monkeypatch):
+    x, y = data3()
+    loss = {(2, 5): 0.30, (4, 5): 0.20, (2, 6): 0.20, (4, 6): 0.10}
+    real = lstm._es_qlike
+
+    def fake(cfg, yes, f):
+        real(cfg, yes, f)
+        return loss[cfg]
+
+    monkeypatch.setattr(lstm, "_es_qlike", fake)
+    run = {"seeds": [1], "max_epochs": 1, "workers": 1, "cache": None}
+    fit = lstm.walk_forward(x, y, [2011], grid=list(loss), **run).attrs["fits"][2011]
+    assert fit["config"] == (4, 6) and fit["es_qlike"] == {str(c): q for c, q in loss.items()}
+    loss[(4, 6)] = 0.20  # three-way tie -> smaller hidden, then shorter look-back
+    fit = lstm.walk_forward(x, y, [2011], grid=list(loss), **run).attrs["fits"][2011]
+    assert fit["config"] == (2, 6)
+
+
+def test_workers(monkeypatch):
+    out = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 262144.\n" \
+          "Pages active: 5.\nPages inactive: 262144.\n"  # 4 GB + 4 GB
+    monkeypatch.setattr(lstm.subprocess, "check_output", lambda *a, **k: out)
+    assert lstm.workers(per_gb=0.5, keep_gb=6) == 4
+    assert lstm.workers(per_gb=0.5, keep_gb=8) == 1
+    assert lstm.workers(per_gb=0.001, keep_gb=0) == __import__("os").cpu_count()

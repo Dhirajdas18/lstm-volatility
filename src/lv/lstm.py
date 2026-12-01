@@ -1,5 +1,14 @@
 """History-only LSTM volatility forecaster: windows, train-only scaler, purged early-stopping
-split, and one seeded training run. Labels and forecasts are annual variances."""
+split, one seeded training run, and the yearly walk-forward (grid chosen on the early-stopping
+set, seeds averaged, restart-safe cache, low-priority process pool). Labels and forecasts are
+annual variances inside; the walk-forward returns annualised vol."""
+
+import hashlib
+import multiprocessing
+import os
+import re
+import subprocess
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -11,6 +20,9 @@ from lv.rivals import fit_rows
 from lv.score import qlike
 
 BATCH, MAX_EPOCHS, PATIENCE, LR, CLIP = 256, 200, 20, 1e-3, 1.0
+GRID = [(8, 20), (8, 60), (16, 20), (16, 60)]  # (hidden, look-back)
+SEEDS = [20261201 + i for i in range(5)]
+CACHE = Path(__file__).resolve().parents[2] / "data" / "cache" / "lstm"
 
 
 def windows(x: pd.DataFrame, y: pd.Series, L: int):
@@ -53,7 +65,7 @@ def _loss(o, y):
     return (y / torch.exp(o) + o).mean()  # QLIKE up to a constant
 
 
-def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int):
+def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int, max_epochs: int = MAX_EPOCHS):
     """One seeded run. Returns (net with best early-stopping weights, {epochs, best_es_qlike})."""
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
@@ -66,7 +78,7 @@ def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int):
     opt = torch.optim.Adam(net.parameters(), lr=LR)
     g = torch.Generator().manual_seed(seed)
     best, best_state, since, ep = np.inf, None, 0, 0
-    while ep < MAX_EPOCHS:
+    while ep < max_epochs:
         ep += 1
         net.train()
         for i in torch.randperm(len(Xtr), generator=g).split(BATCH):
@@ -85,6 +97,125 @@ def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int):
             since += 1
             if since >= PATIENCE:
                 break
+    if best_state is None:
+        raise RuntimeError(f"early-stopping QLIKE never finite in {ep} epochs (seed {seed})")
     net.load_state_dict(best_state)
     net.eval()
     return net, {"epochs": ep, "best_es_qlike": best}
+
+
+def workers(per_gb: float = 0.5, keep_gb: float = 6) -> int:
+    """Worker count that leaves `keep_gb` free: (free + inactive - keep) / per_gb, in 1..cpus."""
+    out = subprocess.check_output(["vm_stat"], text=True)
+    page = int(re.search(r"page size of (\d+) bytes", out).group(1))
+    pages = sum(int(re.search(rf"Pages {k}:\s+(\d+)", out).group(1)) for k in ("free", "inactive"))
+    n = int((pages * page / 2**30 - keep_gb) // per_gb)
+    return max(1, min(n, os.cpu_count()))
+
+
+def _key(x: pd.DataFrame, y: pd.Series, year: int, hidden: int, L: int, seed: int,
+         max_epochs: int) -> str:
+    """sha256 of this file's source, the settings, the year, the seed and the input data bytes."""
+    h = hashlib.sha256(Path(__file__).read_bytes())
+    h.update(repr((year, hidden, L, seed, max_epochs, list(x.columns))).encode())
+    for a in (x.index.asi8, x.to_numpy(float), y.index.asi8, y.to_numpy(float)):
+        h.update(np.ascontiguousarray(a).tobytes())
+    return h.hexdigest()
+
+
+def _init():
+    os.nice(10)
+    torch.set_num_threads(1)
+
+
+def _predict(net, X) -> np.ndarray:
+    if not len(X):
+        return np.empty(0)
+    with torch.no_grad():
+        return np.exp(net(torch.as_tensor(X)).numpy().astype(float))
+
+
+def _job(a: dict) -> dict:
+    """Train one (year, config, seed); return its ES and year variance forecasts and epochs. With
+    a cache path, written atomically (tmp + rename) so a killed run resumes."""
+    net, info = train_one(a["Xtr"], a["ytr"], a["Xes"], a["yes"], a["hidden"], a["seed"],
+                          a["max_epochs"])
+    out = {"f_es": _predict(net, a["Xes"]), "f_year": _predict(net, a["Xy"]),
+           "epochs": info["epochs"]}
+    if a["path"] is not None:
+        tmp = a["path"].with_suffix(".tmp.npz")
+        np.savez(tmp, **out)
+        os.replace(tmp, a["path"])
+    return out
+
+
+def _load(path: Path) -> dict:
+    with np.load(path) as z:
+        return {"f_es": z["f_es"], "f_year": z["f_year"], "epochs": int(z["epochs"])}
+
+
+def _es_qlike(cfg, yes, f) -> float:
+    return float(qlike(yes, f).mean())
+
+
+def walk_forward(x: pd.DataFrame, y: pd.Series, years, grid=GRID, seeds=SEEDS,
+                 workers: int | None = None, cache: Path | None = CACHE,
+                 max_epochs: int = MAX_EPOCHS) -> pd.Series:
+    """Annualised vol `lstm` for every day of `years` (NaN where no full window). Each year Y:
+    scaler from rows < Y-01-01, purged train / early-stopping split of fit rows, every (hidden,
+    L) in `grid` x `seeds` trained; per config the seeds' variances are averaged and the config
+    with the lowest early-stopping QLIKE of that mean wins (tie: smaller hidden, then shorter L).
+    Per-year details in attrs["fits"]."""
+    n_work = globals()["workers"]() if workers is None else workers
+    if cache is not None:
+        cache = Path(cache)
+        cache.mkdir(parents=True, exist_ok=True)
+    plan, jobs, done = {}, [], {}
+    for year in years:
+        cut = pd.Timestamp(year, 1, 1)
+        m, s = fit_scaler(x, cut)
+        xs = (x - m) / s
+        tr, es = split(y, x, cut)
+        for hidden, L in grid:
+            X, lab, d = windows(xs, y, L)
+            itr, ies, iy = d.isin(tr), d.isin(es), d.year == year
+            assert not np.isnan(lab[itr | ies]).any()
+            plan[year, (hidden, L)] = {"yes": lab[ies], "dates": d[iy], "n_train": int(itr.sum()),
+                                       "n_es": int(ies.sum()), "es_start": es[0]}
+            for seed in seeds:
+                key = _key(x, y, year, hidden, L, seed, max_epochs)
+                path = None if cache is None else cache / f"{key}.npz"
+                if path is not None and path.exists():
+                    done[year, (hidden, L), seed] = _load(path)
+                    continue
+                jobs.append(((year, (hidden, L), seed), {
+                    "Xtr": X[itr], "ytr": lab[itr], "Xes": X[ies], "yes": lab[ies], "Xy": X[iy],
+                    "hidden": hidden, "seed": seed, "max_epochs": max_epochs, "path": path}))
+    if jobs and n_work > 1:
+        ctx = multiprocessing.get_context("spawn")
+        with ctx.Pool(min(n_work, len(jobs)), initializer=_init) as pool:
+            outs = pool.map(_job, [a for _, a in jobs], chunksize=1)
+    else:
+        outs = [_job(a) for _, a in jobs]
+    done.update({k: o for (k, _), o in zip(jobs, outs, strict=True)})
+
+    out, fits = [], {}
+    for year in years:
+        ens = {}
+        for cfg in grid:
+            p = plan[year, cfg]
+            runs = [done[year, cfg, seed] for seed in seeds]
+            f_year = np.array([r["f_year"] for r in runs])
+            ens[cfg] = (_es_qlike(cfg, p["yes"], np.mean([r["f_es"] for r in runs], axis=0)),
+                        f_year, [r["epochs"] for r in runs])
+        best = min(grid, key=lambda c: (np.nan_to_num(ens[c][0], nan=np.inf), c))
+        p, (_, f_year, epochs) = plan[year, best], ens[best]
+        vol = np.sqrt(f_year.mean(axis=0))
+        out.append(pd.Series(vol, p["dates"]).reindex(x.index[x.index.year == year]))
+        fits[year] = {"config": best, "es_qlike": {str(c): ens[c][0] for c in grid},
+                      "epochs": epochs, "seed_sd": float(np.sqrt(f_year).std(axis=0, ddof=1).mean())
+                      if len(seeds) > 1 and f_year.shape[1] else float("nan"),
+                      "n_train": p["n_train"], "n_es": p["n_es"], "es_start": p["es_start"]}
+    res = pd.concat(out).rename("lstm")
+    res.attrs["fits"] = fits
+    return res
