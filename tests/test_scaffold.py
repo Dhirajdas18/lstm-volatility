@@ -45,7 +45,7 @@ def test_lake_env(monkeypatch):
 
 def test_page_builds_and_registers_rivals():
     assert "LSTM volatility lab" in build_html()
-    assert "rivals" in reports.REPORTS
+    assert "rivals" in reports.REPORTS and "lstm-sim" in reports.REPORTS
 
 
 def test_lake_ohlc_joins_renamed_index(tmp_path, monkeypatch):

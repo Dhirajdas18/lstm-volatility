@@ -19,10 +19,12 @@ from torch import nn
 from lv.rivals import fit_rows
 from lv.score import qlike
 
-BATCH, MAX_EPOCHS, PATIENCE, LR, CLIP = 256, 200, 20, 1e-3, 1.0
+BATCH, MAX_EPOCHS, PATIENCE, LR, CLIP = 256, 200, 50, 1e-3, 1.0
 GRID = [(8, 20), (8, 60), (16, 20), (16, 60)]  # (hidden, look-back)
 SEEDS = [20261201 + i for i in range(5)]
 CACHE = Path(__file__).resolve().parents[2] / "data" / "cache" / "lstm"
+# Sources whose edit must invalidate cached fits: this file and the helpers it trains through.
+SOURCES = [Path(__file__).with_name(f) for f in ("lstm.py", "rivals.py", "score.py", "targets.py")]
 
 
 def windows(x: pd.DataFrame, y: pd.Series, L: int):
@@ -65,7 +67,8 @@ def _loss(o, y):
     return (y / torch.exp(o) + o).mean()  # QLIKE up to a constant
 
 
-def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int, max_epochs: int = MAX_EPOCHS):
+def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int, max_epochs: int = MAX_EPOCHS,
+              patience: int = PATIENCE):
     """One seeded run. Returns (net with best early-stopping weights, {epochs, best_es_qlike})."""
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
@@ -95,7 +98,7 @@ def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int, max_epochs: int = MAX_
             best_state = {k: v.clone() for k, v in net.state_dict().items()}
         else:
             since += 1
-            if since >= PATIENCE:
+            if since >= patience:
                 break
     if best_state is None:
         raise RuntimeError(f"early-stopping QLIKE never finite in {ep} epochs (seed {seed})")
@@ -114,10 +117,12 @@ def workers(per_gb: float = 0.5, keep_gb: float = 6) -> int:
 
 
 def _key(x: pd.DataFrame, y: pd.Series, year: int, hidden: int, L: int, seed: int,
-         max_epochs: int) -> str:
-    """sha256 of this file's source, the settings, the year, the seed and the input data bytes."""
-    h = hashlib.sha256(Path(__file__).read_bytes())
-    h.update(repr((year, hidden, L, seed, max_epochs, list(x.columns))).encode())
+         max_epochs: int, patience: int) -> str:
+    """sha256 of the SOURCES, the settings, the year, the seed and the input data bytes."""
+    h = hashlib.sha256()
+    for f in SOURCES:
+        h.update(f.read_bytes())
+    h.update(repr((year, hidden, L, seed, max_epochs, patience, list(x.columns))).encode())
     for a in (x.index.asi8, x.to_numpy(float), y.index.asi8, y.to_numpy(float)):
         h.update(np.ascontiguousarray(a).tobytes())
     return h.hexdigest()
@@ -139,7 +144,7 @@ def _job(a: dict) -> dict:
     """Train one (year, config, seed); return its ES and year variance forecasts and epochs. With
     a cache path, written atomically (tmp + rename) so a killed run resumes."""
     net, info = train_one(a["Xtr"], a["ytr"], a["Xes"], a["yes"], a["hidden"], a["seed"],
-                          a["max_epochs"])
+                          a["max_epochs"], a["patience"])
     out = {"f_es": _predict(net, a["Xes"]), "f_year": _predict(net, a["Xy"]),
            "epochs": info["epochs"]}
     if a["path"] is not None:
@@ -160,7 +165,7 @@ def _es_qlike(cfg, yes, f) -> float:
 
 def walk_forward(x: pd.DataFrame, y: pd.Series, years, grid=GRID, seeds=SEEDS,
                  workers: int | None = None, cache: Path | None = CACHE,
-                 max_epochs: int = MAX_EPOCHS) -> pd.Series:
+                 max_epochs: int = MAX_EPOCHS, patience: int = PATIENCE) -> pd.Series:
     """Annualised vol `lstm` for every day of `years` (NaN where no full window). Each year Y:
     scaler from rows < Y-01-01, purged train / early-stopping split of fit rows, every (hidden,
     L) in `grid` x `seeds` trained; per config the seeds' variances are averaged and the config
@@ -183,14 +188,15 @@ def walk_forward(x: pd.DataFrame, y: pd.Series, years, grid=GRID, seeds=SEEDS,
             plan[year, (hidden, L)] = {"yes": lab[ies], "dates": d[iy], "n_train": int(itr.sum()),
                                        "n_es": int(ies.sum()), "es_start": es[0]}
             for seed in seeds:
-                key = _key(x, y, year, hidden, L, seed, max_epochs)
+                key = _key(x, y, year, hidden, L, seed, max_epochs, patience)
                 path = None if cache is None else cache / f"{key}.npz"
                 if path is not None and path.exists():
                     done[year, (hidden, L), seed] = _load(path)
                     continue
                 jobs.append(((year, (hidden, L), seed), {
                     "Xtr": X[itr], "ytr": lab[itr], "Xes": X[ies], "yes": lab[ies], "Xy": X[iy],
-                    "hidden": hidden, "seed": seed, "max_epochs": max_epochs, "path": path}))
+                    "hidden": hidden, "seed": seed, "max_epochs": max_epochs,
+                    "patience": patience, "path": path}))
     if jobs and n_work > 1:
         ctx = multiprocessing.get_context("spawn")
         with ctx.Pool(min(n_work, len(jobs)), initializer=_init) as pool:

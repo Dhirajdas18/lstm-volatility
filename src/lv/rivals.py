@@ -95,6 +95,18 @@ def _gjr_path(r_pct: pd.Series, params: dict, days: pd.DatetimeIndex) -> pd.Seri
     return np.sqrt(252 * v.sum(axis=1) / H / 1e4).reindex(days)
 
 
+def simulate_gjr(params: dict, n: int, seed: int, start="2005-01-03") -> pd.Series:
+    """n daily log returns (fractions) from arch's zero-mean GJR-t(1,1) simulator with `params`
+    (arch's percent units), seeded, on business days from `start`."""
+    from arch import arch_model
+    from arch.univariate import StudentsT
+
+    m = arch_model(None, **GJR)
+    m.distribution = StudentsT(seed=np.random.default_rng(seed))
+    sim = m.simulate([params[k] for k in GJR_NAMES], n)
+    return pd.Series(sim["data"].to_numpy() / 100, pd.bdate_range(start, periods=n), name="r")
+
+
 def rivals(years=range(2016, 2021), hist=None, vix=None, iv=None) -> pd.DataFrame:
     """Date x {rv20, har, gjr, vix, iv30} for every trading day of `years`; per-year fits in
     attrs["fits"]. hist/vix/iv default to the loaders (vix in points, iv as iv30())."""

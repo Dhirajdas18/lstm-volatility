@@ -133,17 +133,17 @@ def test_cache_resume(tmp_path, monkeypatch):
 
 def test_cache_key_changes():
     x, y = data3()
-    k = lstm._key(x, y, 2011, 2, 5, 1, 3)
-    assert k == lstm._key(x.copy(), y.copy(), 2011, 2, 5, 1, 3)
+    k = lstm._key(x, y, 2011, 2, 5, 1, 3, 20)
+    assert k == lstm._key(x.copy(), y.copy(), 2011, 2, 5, 1, 3, 20)
     x2 = x.copy()
     x2.iloc[10, 1] += 1e-9
     y2 = y.copy()
     y2.iloc[-1] += 1e-9
-    others = [lstm._key(x2, y, 2011, 2, 5, 1, 3), lstm._key(x, y2, 2011, 2, 5, 1, 3),
-              lstm._key(x, y, 2012, 2, 5, 1, 3), lstm._key(x, y, 2011, 4, 5, 1, 3),
-              lstm._key(x, y, 2011, 2, 6, 1, 3), lstm._key(x, y, 2011, 2, 5, 2, 3),
-              lstm._key(x, y, 2011, 2, 5, 1, 4)]
-    assert len({k, *others}) == 8
+    others = [lstm._key(x2, y, 2011, 2, 5, 1, 3, 20), lstm._key(x, y2, 2011, 2, 5, 1, 3, 20),
+              lstm._key(x, y, 2012, 2, 5, 1, 3, 20), lstm._key(x, y, 2011, 4, 5, 1, 3, 20),
+              lstm._key(x, y, 2011, 2, 6, 1, 3, 20), lstm._key(x, y, 2011, 2, 5, 2, 3, 20),
+              lstm._key(x, y, 2011, 2, 5, 1, 4, 20), lstm._key(x, y, 2011, 2, 5, 1, 3, 50)]
+    assert len({k, *others}) == 9
 
 
 def test_choice_rule(monkeypatch):
@@ -171,3 +171,25 @@ def test_workers(monkeypatch):
     assert lstm.workers(per_gb=0.5, keep_gb=6) == 4
     assert lstm.workers(per_gb=0.5, keep_gb=8) == 1
     assert lstm.workers(per_gb=0.001, keep_gb=0) == __import__("os").cpu_count()
+
+
+@pytest.mark.parametrize("name", ["rivals.py", "score.py", "targets.py"])
+def test_cache_key_hashes_helpers(monkeypatch, name):
+    x, y = data3()
+    k = lstm._key(x, y, 2011, 2, 5, 1, 3, 20)
+    real = type(lstm.CACHE).read_bytes
+
+    def edited(self):
+        return real(self) + (b"# edit" if self.name == name else b"")
+
+    monkeypatch.setattr(type(lstm.CACHE), "read_bytes", edited)
+    assert lstm._key(x, y, 2011, 2, 5, 1, 3, 20) != k
+
+
+def test_patience_stops_training():
+    g = np.random.default_rng(0)
+    X, y = g.normal(size=(40, 5, 1)).astype(np.float32), g.exponential(size=40)
+    Xe, ye = g.normal(size=(40, 5, 1)).astype(np.float32), g.exponential(size=40)
+    eps = [lstm.train_one(X, y, Xe, ye, 2, 1, max_epochs=200, patience=p)[1]["epochs"]
+           for p in (1, 5)]
+    assert eps[0] < eps[1] < 200

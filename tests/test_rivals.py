@@ -184,3 +184,23 @@ def test_gjr_params_in_model_order(monkeypatch):
     shuffled = dict(reversed(list(prm.items())))
     pd.testing.assert_series_equal(rv._gjr_path(r_pct, prm, days),
                                    rv._gjr_path(r_pct, shuffled, days))
+
+
+P2016 = {"omega": 0.029033602578128082, "alpha[1]": 0.010301711207717428,  # rivals' 2016 GJR fit
+         "gamma[1]": 0.1387053118315245, "beta[1]": 0.9070370457532095, "nu": 8.558959762675045}
+
+
+def test_simulate_gjr():
+    r = rv.simulate_gjr(P2016, 20_000, 20261201)
+    assert len(r) == 20_000 and r.index[0] == pd.Timestamp("2005-01-03") and r.notna().all()
+    assert (r.index == pd.bdate_range("2005-01-03", periods=20_000)).all()
+    # The 2016 params have E[((a + g I) z^2 + b)^2] = 1.015 > 1 (no finite 4th moment), so the
+    # sample variance of r converges too slowly for a 5% check at n = 20,000 (seed 20261201
+    # gives 0.73 x the unconditional variance; 1,000,000 draws give 0.93-1.02 over 5 seeds).
+    # Check instead that the returns standardised by the true GJR filter have unit variance.
+    from arch import arch_model
+
+    res = arch_model(100 * r, **rv.GJR).fix([P2016[k] for k in rv.GJR_NAMES])
+    assert abs(res.std_resid.var() - 1) < 0.05
+    pd.testing.assert_series_equal(r, rv.simulate_gjr(P2016, 20_000, 20261201))
+    assert not r.equals(rv.simulate_gjr(P2016, 20_000, 1))

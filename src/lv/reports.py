@@ -145,3 +145,91 @@ def _plot_rivals(d, sb, labels, out_dir, plots) -> None:
 
 
 REPORTS["rivals"] = report_rivals
+
+
+SIM_N, SIM_SEED = 4000, 20261201
+PATIENCES = (20, 50)  # the failed first gate run, then the one allowed rerun
+CHANGED = "patience 20 -> 50 after the patience-20 gate failed; one rerun; threshold 1.10 unchanged"
+
+
+def report_lstm_sim(out_dir: Path) -> dict:
+    """Gate before any real-data fit: on GJR-t returns simulated with the 2016 GJR parameters, the
+    LSTM walk-forward on the last two whole years must score QLIKE <= 1.10 x the true GJR
+    forecast's and below the 20-day forecast's. Run at patience 20 (failed) and 50 (the gate)."""
+    import json
+
+    import numpy as np
+    import pandas as pd
+
+    from lv import lstm, plots, rivals, score
+    from lv.targets import rv21, target_end
+
+    prm = rivals.rivals(years=[2016]).attrs["fits"][2016]["gjr"]
+    r = rivals.simulate_gjr(prm, SIM_N, SIM_SEED)
+    whole = [yr for yr in sorted(set(r.index.year))
+             if r.index[0] <= pd.Timestamp(yr, 1, 1) and pd.Timestamp(yr, 12, 31) <= r.index[-1]]
+    years = whole[-2:]
+    start, end = f"{years[0]}-01-01", f"{years[-1]}-12-31"
+    x, y = r.to_frame("r"), rv21(r)
+    days = r.index[r.index.year.isin(years)]
+    true = rivals._gjr_path(100 * r, prm, days)
+    rv20 = np.sqrt(252 * (r**2).rolling(20).mean()).loc[days]
+    runs, out = {}, {}
+    for pat in PATIENCES:
+        wf = lstm.walk_forward(x, y, years, patience=pat)
+        fc = pd.DataFrame({"lstm": wf, "true": true, "rv20": rv20}, index=days)
+        sb = score.scoreboard(fc, y, start, end, vs="true")
+        d = fc.loc[start:end].assign(y=y).dropna()
+        d = d[target_end(y.index).reindex(d.index) <= pd.Timestamp(end)]  # scoreboard's sample
+        q = sb["qlike"]
+        ratio = float(q["lstm"] / q["true"])
+        fits = wf.attrs["fits"]
+        runs[str(pat)] = {
+            "qlike_lstm": round(float(q["lstm"]), 4), "qlike_true": round(float(q["true"]), 4),
+            "qlike_rv20": round(float(q["rv20"]), 4), "ratio": round(ratio, 4),
+            "median_abs_err": round(float((d["lstm"] / d["true"] - 1).abs().median()), 4),
+            "gate": bool(ratio <= 1.10 and q["lstm"] < q["rv20"]),
+            "median_epochs": float(np.median([e for f in fits.values() for e in f["epochs"]]))}
+        out[f"patience {pat}"] = {
+            **runs[str(pat)],
+            "scoreboard (qlike: lower is better; dm_t > 0: loses to the true forecast)": "\n"
+            + sb.round(4).to_string(),
+            "lstm fits by year": {yr: {
+                "config": f["config"], "epochs": f["epochs"],
+                "es_qlike": {c: round(v, 4) for c, v in f["es_qlike"].items()},
+                "seed_sd": round(f["seed_sd"], 4), "n_train": f["n_train"], "n_es": f["n_es"],
+                "es_start": f"{f['es_start']:%Y-%m-%d}"} for yr, f in fits.items()}}
+    main = runs[str(PATIENCES[-1])]  # d is the last (patience 50) run's sample
+
+    DOCS.mkdir(parents=True, exist_ok=True)
+    (DOCS / "lstm_sim.json").write_text(json.dumps({
+        **main, "runs": runs, "changed": CHANGED,
+        "params": prm, "n": SIM_N, "seed": SIM_SEED, "years": years, "days": len(d),
+        "dates": [f"{t:%Y-%m-%d}" for t in d.index],
+        **{c: [round(100 * float(v), 2) for v in d[c]] for c in ("lstm", "true", "y")},
+    }), encoding="utf-8")
+
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    ax.plot(d.index, 100 * d["true"], color=plots.TEXT, lw=2.4, label="True GJR forecast")
+    ax.plot(d.index, 100 * d["lstm"], color=plots.SERIES[0], lw=1.2, label="LSTM forecast")
+    ax.set_ylabel("Volatility, % a year")
+    ax.set_title(f"On simulated returns the LSTM tracks the true volatility, {years[0]}–{years[-1]}"
+                 if main["gate"] else f"On simulated returns the LSTM misses the true volatility, "
+                 f"{years[0]}–{years[-1]}")
+    ax.legend(loc="upper right")
+    plots.save(fig, out_dir, "lstm_sim")
+    return {
+        "gate at patience 50 (lstm qlike <= 1.10 x true and < rv20)": main["gate"],
+        "changed": CHANGED,
+        **{k: "\n" + "\n".join(f"  {a}: {b}" for a, b in v.items()) for k, v in out.items()},
+        "simulation": f"GJR-t, {SIM_N} business days from {r.index[0]:%Y-%m-%d} to "
+                      f"{r.index[-1]:%Y-%m-%d}, seed {SIM_SEED}, scored years {years}",
+        "gjr params (2016 fit)": {k: round(v, 4) for k, v in prm.items()},
+        "sample variance / unconditional variance": round(float(r.var() / (
+            prm["omega"] / (1 - prm["alpha[1]"] - prm["gamma[1]"] / 2 - prm["beta[1]"]) / 1e4)),
+            3),
+    }
+
+REPORTS["lstm-sim"] = report_lstm_sim
