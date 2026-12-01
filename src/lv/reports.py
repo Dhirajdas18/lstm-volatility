@@ -152,6 +152,24 @@ PATIENCES = (20, 50)  # the failed first gate run, then the one allowed rerun
 CHANGED = "patience 20 -> 50 after the patience-20 gate failed; one rerun; threshold 1.10 unchanged"
 
 
+def _stops(fits: dict, max_epochs: int) -> dict:
+    """Median restored (best) epoch and runs that hit `max_epochs`, over every trained run (all
+    configs x seeds) and over the kept config's runs only."""
+    import numpy as np
+
+    out = {}
+    for name, runs in (
+            ("all configs", [r for f in fits.values() for r in f["all_runs"].values()]),
+            ("kept config", [{"epochs": f["epochs"], "best_epoch": f["best_epoch"]}
+                             for f in fits.values()])):
+        ep = [e for r in runs for e in r["epochs"]]
+        be = [b for r in runs for b in r["best_epoch"]]
+        out[name] = {"runs": len(ep), "median_best_epoch": float(np.median(be)),
+                     "median_epochs": float(np.median(ep)),
+                     "at_cap": sum(e == max_epochs for e in ep)}
+    return out
+
+
 def report_lstm_sim(out_dir: Path) -> dict:
     """Gate before any real-data fit: on GJR-t returns simulated with the 2016 GJR parameters, the
     LSTM walk-forward on the last two whole years must score QLIKE <= 1.10 x the true GJR
@@ -189,13 +207,16 @@ def report_lstm_sim(out_dir: Path) -> dict:
             "qlike_rv20": round(float(q["rv20"]), 4), "ratio": round(ratio, 4),
             "median_abs_err": round(float((d["lstm"] / d["true"] - 1).abs().median()), 4),
             "gate": bool(ratio <= 1.10 and q["lstm"] < q["rv20"]),
-            "median_epochs": float(np.median([e for f in fits.values() for e in f["epochs"]]))}
+            "median_epochs": float(np.median([e for f in fits.values() for e in f["epochs"]])),
+            "stops": _stops(fits, lstm.MAX_EPOCHS)}
         out[f"patience {pat}"] = {
-            **runs[str(pat)],
+            **{k: v for k, v in runs[str(pat)].items() if k != "stops"},
+            f"stopping, scored years (best epoch = restored weights; cap {lstm.MAX_EPOCHS})": "\n"
+            + "\n".join(f"    {k}: {v}" for k, v in runs[str(pat)]["stops"].items()),
             "scoreboard (qlike: lower is better; dm_t > 0: loses to the true forecast)": "\n"
             + sb.round(4).to_string(),
             "lstm fits by year": {yr: {
-                "config": f["config"], "epochs": f["epochs"],
+                "config": f["config"], "epochs": f["epochs"], "best_epoch": f["best_epoch"],
                 "es_qlike": {c: round(v, 4) for c, v in f["es_qlike"].items()},
                 "seed_sd": round(f["seed_sd"], 4), "n_train": f["n_train"], "n_es": f["n_es"],
                 "es_start": f"{f['es_start']:%Y-%m-%d}"} for yr, f in fits.items()}}
@@ -276,7 +297,8 @@ def report_lstm_a(out_dir: Path) -> dict:
     pct = lambda s: [round(100 * float(v), 2) for v in s]  # noqa: E731
     r4 = lambda v: None if v is None or np.isnan(v) else round(float(v), 4)  # noqa: E731
     fitrows = {str(yr): {"hidden": f["config"][0], "lookback": f["config"][1],
-                         "epochs": f["epochs"], "seed_sd": r4(f["seed_sd"]),
+                         "epochs": f["epochs"], "best_epoch": f["best_epoch"],
+                         "seed_sd": r4(f["seed_sd"]),
                          "es_qlike": {c: r4(v) for c, v in f["es_qlike"].items()},
                          "n_train": f["n_train"], "n_es": f["n_es"],
                          "es_start": f"{f['es_start']:%Y-%m-%d}"} for yr, f in fits.items()}
@@ -315,8 +337,9 @@ def report_lstm_a(out_dir: Path) -> dict:
             {"qlike": ex, "rel_to_rv20": ex / ex["rv20"]}).round(4).to_string(),
         "lstm fits by year (chosen config = hidden, look-back)": "\n" + "\n".join(
             f"  {yr}: {v}" for yr, v in fitrows.items()),
-        f"runs reaching the {lstm.MAX_EPOCHS}-epoch cap, scored years (of {5 * len(fits) - 5})":
-        sum(e == lstm.MAX_EPOCHS for yr, f in fits.items() if yr > A_YEARS[0] for e in f["epochs"]),
+        f"stopping, scored years (best epoch = restored weights; cap {lstm.MAX_EPOCHS})": "\n"
+        + "\n".join(f"  {k}: {v}" for k, v in _stops(
+            {yr: f for yr, f in fits.items() if yr > A_YEARS[0]}, lstm.MAX_EPOCHS).items()),
         "configs chosen": {yr: f"hidden {v['hidden']}, look-back {v['lookback']}"
                            for yr, v in fitrows.items()},
         "seed spread (mean over days of the sd of the 5 seeds' vol), by year": {

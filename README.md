@@ -63,17 +63,17 @@ and the early-stopping rows both come from before the forecast year, with the 21
 scored on the same 927 days as the rivals.
 
 - **LSTM A had the largest error.** QLIKE 0.637, 1.18 times the 20-day forecast's, against GJR-GARCH 0.411 (0.76 times) and scaled implied 0.557. Diebold–Mariano t is +1.51 against GJR and +1.01 against scaled implied, both under 2, so neither gap is significant.
-- **It missed its simulation check first.** On 4,000 simulated GJR-t days with the 2016 GJR parameters, its QLIKE on the last two years was 1.23 times the true GJR forecast's with a patience of 20 passes and 1.21 times with 50 (limit 1.10); the patience was raised once after the first miss and the limit was not changed. It still beat the 20-day forecast there (0.165 against 0.225), and its median distance from the true forecast was 4.5%. The median run lasted 40 passes at patience 20 and 76.5 at 50, so the best pass (passes run minus patience) sat near 20 and 27 under both, well inside the 200-pass cap; stopping too early does not explain the miss. Why its forecasts stay too smooth is not yet known.
+- **It missed its simulation check first.** On 4,000 simulated GJR-t days with the 2016 GJR parameters, its QLIKE on the last two years was 1.23 times the true GJR forecast's with a patience of 20 passes and 1.21 times with 50 (limit 1.10); the patience was raised once after the first miss and the limit was not changed. It still beat the 20-day forecast there (0.165 against 0.225), and its median distance from the true forecast was 4.5%. The kept weights came from a median pass of 22 at patience 20 and 24 at 50 across all 40 trained runs of each (20 and 26.5 for the chosen size), and no run reached the 200-pass cap, so stopping too early does not explain the miss. Why its forecasts stay too smooth is not yet known.
 - **The crash and 2017 cost the most.** Error by year, LSTM A against GJR: 2017 0.398 against 0.284, 2018 0.201 against 0.193, 2019 0.153 against 0.143, 2020 1.815 against 1.036. Its 2020 forecasts averaged 0.63 times realised volatility and peaked at 38.4% a year, against a realised peak of 88.4% and GJR's 104.7%; in 2017 they averaged 1.65 times realised. Without 2020-02-15 to 2020-05-01 (48 days) its QLIKE is 0.275, 1.04 times the 20-day's, against GJR 0.222.
 - **It lost to GJR on most days of every year.** LSTM A's daily loss was below GJR's on 7.3% of days in 2017, 47.1% in 2018, 46.1% in 2019 and 43.2% in 2020.
-- **The larger network won each year; the five starts agree.** 16 memory units were chosen for every year from 2016 to 2020, reading 60 days except in 2018 (20 days). The five starts' forecasts sat on average 0.69, 0.83, 1.42 and 1.75 points of volatility apart in 2017 to 2020. 4 of the 20 scored-year runs hit the 200-pass cap without stopping.
+- **The larger network won each year; the five starts agree.** 16 memory units were chosen for every year from 2016 to 2020, reading 60 days except in 2018 (20 days). The five starts' forecasts sat on average 0.69, 0.83, 1.42 and 1.75 points of volatility apart in 2017 to 2020. 4 of the 20 runs of the chosen sizes in 2017 to 2020 hit the 200-pass cap without stopping (22 of all 80 runs).
 
 ## Quick start
 
 ```bash
 uv sync
 uv run lv report rivals         # topics: rivals, lstm-sim, lstm-a
-uv run lv report lstm-sim       # LSTM check on simulated returns
+uv run lv report lstm-sim       # LSTM check on simulated returns: about 50 s
 uv run lv report lstm-a         # LSTM A walk-forward: about 75 s on a 12-core Mac, seconds once cached
 uv run python scripts/build_site.py
 uv run pytest

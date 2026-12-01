@@ -190,6 +190,15 @@ def test_patience_stops_training():
     g = np.random.default_rng(0)
     X, y = g.normal(size=(40, 5, 1)).astype(np.float32), g.exponential(size=40)
     Xe, ye = g.normal(size=(40, 5, 1)).astype(np.float32), g.exponential(size=40)
-    eps = [lstm.train_one(X, y, Xe, ye, 2, 1, max_epochs=200, patience=p)[1]["epochs"]
-           for p in (1, 5)]
+    info = {p: lstm.train_one(X, y, Xe, ye, 2, 1, max_epochs=200, patience=p)[1] for p in (1, 5)}
+    eps = [info[p]["epochs"] for p in (1, 5)]
     assert eps[0] < eps[1] < 200
+    for p, i in info.items():  # stopped early: the restored epoch is `patience` before the last
+        assert 1 <= i["best_epoch"] == i["epochs"] - p
+
+
+def test_best_epoch_at_cap():
+    g = np.random.default_rng(0)
+    X, y = g.normal(size=(40, 5, 1)).astype(np.float32), g.exponential(size=40)
+    i = lstm.train_one(X, y, X, y, 2, 1, max_epochs=3, patience=50)[1]
+    assert i["epochs"] == 3 and 1 <= i["best_epoch"] <= 3

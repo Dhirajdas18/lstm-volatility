@@ -69,7 +69,8 @@ def _loss(o, y):
 
 def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int, max_epochs: int = MAX_EPOCHS,
               patience: int = PATIENCE):
-    """One seeded run. Returns (net with best early-stopping weights, {epochs, best_es_qlike})."""
+    """One seeded run. Returns (net with best early-stopping weights, {epochs, best_epoch,
+    best_es_qlike}); best_epoch is the 1-based epoch whose weights are restored."""
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
     torch.manual_seed(seed)
@@ -80,7 +81,7 @@ def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int, max_epochs: int = MAX_
     yes = np.asarray(yes, float)
     opt = torch.optim.Adam(net.parameters(), lr=LR)
     g = torch.Generator().manual_seed(seed)
-    best, best_state, since, ep = np.inf, None, 0, 0
+    best, best_state, best_ep, since, ep = np.inf, None, 0, 0, 0
     while ep < max_epochs:
         ep += 1
         net.train()
@@ -94,7 +95,7 @@ def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int, max_epochs: int = MAX_
             f = np.exp(net(Xes).numpy().astype(float))
         q = float(qlike(yes, f).mean())
         if q < best:
-            best, since = q, 0
+            best, best_ep, since = q, ep, 0
             best_state = {k: v.clone() for k, v in net.state_dict().items()}
         else:
             since += 1
@@ -104,7 +105,7 @@ def train_one(Xtr, ytr, Xes, yes, hidden: int, seed: int, max_epochs: int = MAX_
         raise RuntimeError(f"early-stopping QLIKE never finite in {ep} epochs (seed {seed})")
     net.load_state_dict(best_state)
     net.eval()
-    return net, {"epochs": ep, "best_es_qlike": best}
+    return net, {"epochs": ep, "best_epoch": best_ep, "best_es_qlike": best}
 
 
 def workers(per_gb: float = 0.5, keep_gb: float = 6) -> int:
@@ -146,7 +147,7 @@ def _job(a: dict) -> dict:
     net, info = train_one(a["Xtr"], a["ytr"], a["Xes"], a["yes"], a["hidden"], a["seed"],
                           a["max_epochs"], a["patience"])
     out = {"f_es": _predict(net, a["Xes"]), "f_year": _predict(net, a["Xy"]),
-           "epochs": info["epochs"]}
+           "epochs": info["epochs"], "best_epoch": info["best_epoch"]}
     if a["path"] is not None:
         tmp = a["path"].with_suffix(".tmp.npz")
         np.savez(tmp, **out)
@@ -156,7 +157,8 @@ def _job(a: dict) -> dict:
 
 def _load(path: Path) -> dict:
     with np.load(path) as z:
-        return {"f_es": z["f_es"], "f_year": z["f_year"], "epochs": int(z["epochs"])}
+        return {"f_es": z["f_es"], "f_year": z["f_year"], "epochs": int(z["epochs"]),
+                "best_epoch": int(z["best_epoch"])}
 
 
 def _es_qlike(cfg, yes, f) -> float:
@@ -213,13 +215,16 @@ def walk_forward(x: pd.DataFrame, y: pd.Series, years, grid=GRID, seeds=SEEDS,
             runs = [done[year, cfg, seed] for seed in seeds]
             f_year = np.array([r["f_year"] for r in runs])
             ens[cfg] = (_es_qlike(cfg, p["yes"], np.mean([r["f_es"] for r in runs], axis=0)),
-                        f_year, [r["epochs"] for r in runs])
+                        f_year, [r["epochs"] for r in runs], [r["best_epoch"] for r in runs])
         best = min(grid, key=lambda c: (np.nan_to_num(ens[c][0], nan=np.inf), c))
-        p, (_, f_year, epochs) = plan[year, best], ens[best]
+        p, (_, f_year, epochs, best_epoch) = plan[year, best], ens[best]
         vol = np.sqrt(f_year.mean(axis=0))
         out.append(pd.Series(vol, p["dates"]).reindex(x.index[x.index.year == year]))
         fits[year] = {"config": best, "es_qlike": {str(c): ens[c][0] for c in grid},
-                      "epochs": epochs, "seed_sd": float(np.sqrt(f_year).std(axis=0, ddof=1).mean())
+                      "epochs": epochs, "best_epoch": best_epoch,
+                      "all_runs": {str(c): {"epochs": ens[c][2], "best_epoch": ens[c][3]}
+                                   for c in grid},
+                      "seed_sd": float(np.sqrt(f_year).std(axis=0, ddof=1).mean())
                       if len(seeds) > 1 and f_year.shape[1] else float("nan"),
                       "n_train": p["n_train"], "n_es": p["n_es"], "es_start": p["es_start"]}
     res = pd.concat(out).rename("lstm")
