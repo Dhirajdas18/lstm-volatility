@@ -1027,12 +1027,9 @@ def report_trade(out_dir: Path) -> dict:
 
     fs = ["lstm_a", "lstm_b", "rv20", "gjr"]
     ratio = {f: fc["iv30_raw"] / fc[f] for f in fs}  # T1
-    sig = {f: trade.median_signal(ratio[f], months, pool0) for f in fs}
-    def pool_median(f, d):
-        x = ratio[f]
-        return float(x[(x.index >= pool0) & (x.index < d)].median())
-
-    med = {f: pd.Series({d: pool_median(f, d) for d in months}) for f in fs}
+    sm = {f: trade.median_signal(ratio[f], months, pool0, with_median=True) for f in fs}
+    sig = {f: v[0] for f, v in sm.items()}
+    med = {f: v[1] for f, v in sm.items()}
     r1 = {f: (ratio[f].reindex(months) > 1).astype(int) for f in ("lstm_a", "lstm_b")}
 
     def rules_for(col):
@@ -1059,7 +1056,7 @@ def report_trade(out_dir: Path) -> dict:
     side_b = {f"buy_{f}": trade.summary(trade.apply(bk_buy["net"], sig[f], -1))
               for f in ("lstm_a", "lstm_b")}
 
-    KEEP = ("n", "traded", "worst_date")
+    KEEP = ("n", "traded", "worst_date", "t_note")
     KEEP_NUM = ("mean", "sd", "t", "pos", "worst", "fall", "mean_dated")
     summ = {k: {**trade.summary(v), "mean_dated": float(rules_d[k].mean())}
             for k, v in rules.items()}
@@ -1082,6 +1079,7 @@ def report_trade(out_dir: Path) -> dict:
 
     series = {"months": [f"{x:%Y-%m-%d}" for x in months],
               "ratio": {f: [round(float(v), 4) for v in ratio[f].reindex(months)] for f in fs},
+              "signal": {f: [int(v) for v in sig[f]] for f in fs},
               "median": {f: [round(float(v), 4) for v in med[f]] for f in fs},
               "net": {k: [round(float(v), 4) for v in x] for k, x in rules.items()}}
     DOCS.mkdir(parents=True, exist_ok=True)
@@ -1122,7 +1120,8 @@ def report_trade(out_dir: Path) -> dict:
         "rehearsal on the choosing period (not a verdict)": {
             k: (v if isinstance(v, bool) else round(v, 4)) for k, v in rehearsal.items()},
         "side b (buy below-median months, net)": {
-            k: {"traded": v["traded"], "mean": round(v["mean"], 4), "t": round(v["t"], 4),
+            k: {"traded": v["traded"], "mean": round(v["mean"], 4),
+                "t": None if v["t"] is None else round(v["t"], 4),
                 "worst_date": v["worst_date"]}
             for k, v in side_b.items()},
     }

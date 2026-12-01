@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from lv import trade
 
@@ -76,3 +77,19 @@ def test_rehearsal_fall_rule():
     assert trade.rehearsal(x * -1, x * 0)["fall_pass"] is False  # mean <= 0 fails
     ok = pd.Series([1.0, -1.0, 1.0, 1.0])
     assert trade.rehearsal(ok, ok * 0)["fall_pass"] is True
+
+
+def test_median_returned():
+    r = pd.Series([1.0, 1.0, 3.0, 2.0], index=pd.date_range("2020-01-01", periods=4))
+    sig, med = trade.median_signal(r, [r.index[2], r.index[0]], r.index[0], with_median=True)
+    assert sig.tolist() == [1, 0] and med.iloc[0] == 1.0 and np.isnan(med.iloc[1])
+
+
+def test_guards():
+    with pytest.raises(ValueError, match="at least 3"):
+        trade.block_boot_p(np.ones(2), block=3)
+    with pytest.raises(AssertionError):
+        trade.rehearsal(pd.Series([1.0, 2.0]), pd.Series([1.0, 2.0], index=[5, 6]))
+    s = trade.summary(pd.Series([0.0, 0.0, 0.0]))
+    assert s["t"] is None and "t_note" in s
+    assert "t_note" not in trade.summary(pd.Series([1.0, -1.0, 2.0]))

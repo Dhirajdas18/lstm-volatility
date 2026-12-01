@@ -68,3 +68,34 @@ def test_settle_before_holiday():
     rows = pd.DataFrame({"date": idx, "F": close.to_numpy() + 1})
     days, F, sd, settle, filled = book.forward_path(rows, close, d0, pd.Timestamp("2020-12-25"))
     assert sd == pd.Timestamp("2020-12-24") and settle == close[sd] and days[-1] < sd
+
+
+def test_dated_futures_stt_per_day():
+    # rising then falling path, band 0: a sold-side hedge sells futures on several days
+    F = np.r_[np.linspace(100, 110, 15), np.linspace(110, 95, 15)]
+    t = np.arange(30) / 365
+    args = (F, t, 100.0, 40 / 365, 0.065, 0.2, "call", 100.0, 0.0)
+    kw = dict(side=1)
+    zero = book.band_hedge(*args, **kw, fut_stt=[0.0] * 29)[1]
+    full = book.band_hedge(*args, **kw, fut_stt=[0.0005] * 29)[1]
+    late = book.band_hedge(*args, **kw, fut_stt=[0.0] * 15 + [0.0005] * 14)[1]
+    assert zero < late < full == pytest.approx(book.band_hedge(*args, **kw)[1])
+
+
+def _cases(settle):
+    F = np.full(30, 100.0)
+    t = np.r_[np.arange(29) / 365, 40 / 365]
+    return [{"date": pd.Timestamp("2020-01-31"), "expiry": pd.Timestamp("2020-03-05"),
+             "kind": k, "moneyness": m, "F": np.r_[F, settle], "t": np.r_[t, 40 / 365],
+             "T": 40 / 365, "K": 100.0 * m, "vol": 0.2, "settle": settle, "filled": 0}
+            for k, m in (("call", 1.0), ("put", 0.95))]
+
+
+def test_bought_option_cost_below_sold_and_exercise_stt():
+    otm = _cases(97.0)  # call OTM, put OTM
+    itm = _cases(110.0)  # call ITM by 10, put OTM
+    sold, bought = book.book(otm, side=-1), book.book(otm, side=1)
+    assert (bought["opt_cost"] < sold["opt_cost"]).all()
+    assert book.book(itm, side=-1)["opt_cost"].iloc[0] == sold["opt_cost"].iloc[0]  # sellers: none
+    ex = book.book(itm, side=1)["opt_cost"].iloc[0] - bought["opt_cost"].iloc[0]
+    assert ex == pytest.approx(100 * 10 * book.OPT_STT_EX / 100.0)  # only the ITM call pays

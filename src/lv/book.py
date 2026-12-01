@@ -20,6 +20,10 @@ OPT_NSE, OPT_SEBI, OPT_STAMP, OPT_STT, HALF_SPREAD = 0.0003553, 0.000001, 0.0000
 BANDS = {"call": 0.03, "put": 0.01}
 FUT_STT_DATES = (("2023-04-01", 0.0001), ("2024-10-01", 0.000125), ("2026-04-01", 0.0002))
 OPT_STT_DATES = (("2023-04-01", 0.0005), ("2024-10-01", 0.000625), ("2026-04-01", 0.001))
+# STT the buyer pays on an index option exercised in the money, on its intrinsic value (Zerodha:
+# "0.15% of the option's intrinsic value" today, 0.125% from 2019-09-01 to 2026-03-31).
+# shortcut: before 2019-09-01 the base was the full contract value; not modelled, dated only.
+OPT_STT_EX, EX_STT_DATES = 0.0015, (("2026-04-01", 0.00125),)
 
 
 def _dated(d, schedule, now: float) -> float:
@@ -39,9 +43,14 @@ def opt_stt(d) -> float:
     return _dated(np.datetime64(d), OPT_STT_DATES, OPT_STT)
 
 
+def ex_stt(d) -> float:
+    """STT rate on the intrinsic value of an in-the-money option exercised on day d."""
+    return _dated(np.datetime64(d), EX_STT_DATES, OPT_STT_EX)
+
+
 def trade_cost(units, F, stt=None):
     """Cost (Rs per unit of NIFTY hedged) of buying (units > 0) or selling futures at F; `stt`
-    replaces today's futures STT on sales (the dated column)."""
+    replaces today's futures STT on sales (the dated column, one rate per trade day)."""
     if units == 0:
         return 0.0
     sell = RATE_SELL if stt is None else RATE_SELL - STT + stt
@@ -67,7 +76,8 @@ def delta(F, K, T, r, sigma, kind="call"):
 def band_hedge(F, t, K, T, r, sigma, kind, settle, band, side=-1, fut_stt=None):
     """Hedged P&L after futures costs of an option sold (side=-1) or bought (+1) at `sigma` on one
     path, holding -side x the Black-76 delta, rebalanced when it has moved more than `band` from
-    the held amount (the first day always trades). Premium, payoff and hedge gains flip sign with
+    the held amount (the first day always trades). `fut_stt` is one futures STT rate per trade day
+    (len(F) - 1), or None for today's. Premium, payoff and hedge gains flip sign with
     side; costs are always paid. Returns (pnl, futures cost, trades), cash moved to expiry at r."""
     F, t = np.asarray(F, float), np.asarray(t, float)
     prem = float(black76(F[0], K, T, r, sigma, kind))
@@ -76,7 +86,8 @@ def band_hedge(F, t, K, T, r, sigma, kind, settle, band, side=-1, fut_stt=None):
         target = -side * float(delta(F[i], K, T - t[i], r, sigma, kind))
         new = target if (i == 0 or abs(target - held) > band) else held
         if new != held:
-            cost += trade_cost(new - held, F[i], fut_stt) * math.exp(r * (T - t[i]))
+            stt = None if fut_stt is None else fut_stt[i]
+            cost += trade_cost(new - held, F[i], stt) * math.exp(r * (T - t[i]))
             trades += 1
             held = new
         hedge += held * (F[i + 1] - F[i]) * math.exp(r * (T - t[i + 1]))
@@ -144,7 +155,8 @@ def month_cases(svi: pd.DataFrame, close: pd.Series, start, end,
 
 def book(cases: list[dict], side: int = -1, rate: float = R) -> pd.DataFrame:
     """Monthly P&L in % of F0, call + put summed, months with both legs only. `net` at today's
-    costs, `net_dated` at the STT in force on the trade date, `gross` before all costs."""
+    costs, `net_dated` at the STT in force on the trade date, `gross` before all costs.
+    A bought leg settling in the money also pays exercise STT."""
     rows = []
     for c in cases:
         F0 = c["F"][0]
@@ -152,11 +164,15 @@ def book(cases: list[dict], side: int = -1, rate: float = R) -> pd.DataFrame:
         args = (c["F"], c["t"], c["K"], c["T"], rate, c["vol"], c["kind"], c["settle"],
                 BANDS[c["kind"]], side)
         pnl, fut_cost, _ = band_hedge(*args)
-        pnl_d, fut_cost_d, _ = band_hedge(*args, fut_stt=fut_stt(d0))
+        days = d0 + pd.to_timedelta(np.round(c["t"][:-1] * 365), "D")
+        pnl_d, fut_cost_d, _ = band_hedge(*args, fut_stt=[fut_stt(x) for x in days])
         prem = float(black76(F0, c["K"], c["T"], rate, c["vol"], c["kind"]))
         grow = math.exp(rate * c["T"])
-        opt_cost = option_cost(side, prem) * grow
-        opt_cost_d = option_cost(side, prem, opt_stt(d0)) * grow
+        sign = 1 if c["kind"] == "call" else -1
+        pay = max(sign * (c["settle"] - c["K"]), 0.0)
+        ex = (pay * OPT_STT_EX, pay * ex_stt(c["expiry"])) if side == 1 else (0.0, 0.0)  # buyer
+        opt_cost = option_cost(side, prem) * grow + ex[0]
+        opt_cost_d = option_cost(side, prem, opt_stt(d0)) * grow + ex[1]
         rows.append({"date": d0, "kind": c["kind"], "gross": 100 * (pnl + fut_cost) / F0,
                      "net": 100 * (pnl - opt_cost) / F0,
                      "net_dated": 100 * (pnl_d - opt_cost_d) / F0,
