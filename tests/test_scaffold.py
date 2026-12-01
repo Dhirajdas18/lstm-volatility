@@ -8,6 +8,7 @@ from lv.site import build_html
 def _tmp_lake(tmp_path):
     lake, iv = tmp_path / "lake", tmp_path / "iv"
     (lake / "index").mkdir(parents=True)
+    (lake / "cm").mkdir()
     (iv / "data" / "derived").mkdir(parents=True)
     days = pd.bdate_range("2020-12-28", "2021-03-31")
     for d in days:
@@ -15,6 +16,7 @@ def _tmp_lake(tmp_path):
             {"date": [d, d], "index": ["Nifty 50", "Nifty Next 50"], "open": [1.0, 9.0],
              "high": [2.0, 9.0], "low": [0.5, 9.0], "close": [1.5, 9.0]}
         ).to_parquet(lake / "index" / f"{d:%Y-%m-%d}.parquet")
+        (lake / "cm" / f"{d:%Y-%m-%d}.parquet").touch()
     pd.DataFrame({"date": days, "nifty": 1.0, "vix": 15.0}).to_parquet(lake / "market.parquet")
     svi = iv / "data" / "derived" / "svi_daily.parquet"
     pd.DataFrame({"date": days, "a": 0.01}).to_parquet(svi)
@@ -30,6 +32,8 @@ def test_zone_guard(tmp_path, monkeypatch):
     assert ohlc.index.max() < data.CHECK_START
     assert mkt.index.max() < data.CHECK_START
     assert svi["date"].max() < data.CHECK_START
+    cal = data.lake_days()
+    assert len(cal) and cal.max() < data.CHECK_START
     assert (ohlc["close"] == 1.5).all()  # only the "Nifty 50" rows
 
 

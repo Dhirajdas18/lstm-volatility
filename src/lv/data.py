@@ -63,3 +63,10 @@ def lake_ohlc() -> pd.DataFrame:
     if len(dup):
         raise ValueError(f"NIFTY appears twice on {dup.iloc[0].date()}")
     return df.set_index("date").sort_index()
+
+
+def lake_days() -> pd.DatetimeIndex:
+    """NSE trading days from 2013, read from the names of the lake's daily equity files (cm/)."""
+    files = (lake_dir() / "cm").glob("*.parquet")
+    days = pd.DatetimeIndex(sorted(pd.Timestamp(f.stem) for f in files))
+    return days[days < CHECK_START]
